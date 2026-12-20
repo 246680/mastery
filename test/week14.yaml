@@ -1,0 +1,9 @@
+services:
+  api:
+    command:
+      - python
+      - -c
+      - |
+        import datetime, os, pilot
+        os.umask(0o077)
+        pilot.api(os.environ["DATABASE_URL"], lambda: pilot.main.utcnow()+datetime.timedelta(days=7))

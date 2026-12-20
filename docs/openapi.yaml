@@ -1,0 +1,1476 @@
+openapi: 3.1.0
+info:
+  title: 学有所成 · 学习与私人资料库
+  version: 1.9.0
+servers:
+- url: /api/v1
+security:
+- bearer: []
+paths:
+  /maps/{id}/{version}/{kind}:
+    get:
+      operationId: readPrivateMap
+      summary: 读取当前账号的导图及原稿，尚未创建时 revision 为 0
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer}}
+      - {name: kind, in: path, required: true, schema: {enum: [auto, recall]}}
+      responses:
+        '200':
+          description: 当前版与原稿
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version, kind, name, revision, previous, nodes, original]
+                properties:
+                  id: {type: string}
+                  version: {type: integer}
+                  kind: {enum: [auto, recall]}
+                  name: {type: string}
+                  revision: {type: integer}
+                  previous: {type: integer, description: 可撤销到的版本，0 表示无}
+                  nodes: {type: array, items: {$ref: '#/components/schemas/MapNode'}}
+                  original: {type: array, items: {$ref: '#/components/schemas/MapNode'}}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+  /maps:
+    post:
+      operationId: changePrivateMap
+      summary: 生成资料图或提交独立复述，按版本修改节点或撤销
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, version, kind, revision, action]
+              properties:
+                id: {type: string, description: 资料 ID}
+                version: {type: integer, description: 资料版本}
+                kind: {enum: [auto, recall]}
+                revision: {type: integer, minimum: 0}
+                action: {enum: [start, edit, accept, undo]}
+                text: {type: string, maxLength: 6000, description: 复述最多 32 行，每行或单次改写最多 420 字}
+                index: {type: integer, minimum: 0, description: 节点下标从 0 开始}
+      responses:
+        '200':
+          description: 已保存，重新读取最新版本
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /quiz-jobs:
+    post:
+      operationId: requestPrivateQuiz
+      summary: 对本人可用的指定资料块异步命题
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source_id, version, position, skill, difficulty]
+              properties:
+                source_id: {type: string}
+                version: {type: integer, minimum: 1}
+                position: {type: integer, minimum: 0}
+                skill: {enum: [detail, application]}
+                difficulty: {enum: [basic, advanced]}
+      responses:
+        '202':
+          description: 新建或复用指定版本、段落、技能和难度的任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+        '429': {description: 超出每账号 24 小时 20 个任务的额度}
+    get:
+      operationId: privateQuizPool
+      responses:
+        '200':
+          description: 本人近期任务、一道未作答的已发布题和已作答记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs, next, history]
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        state: {enum: [queued, running, failed, review, published, closed]}
+                        skill: {type: string}
+                        difficulty: {type: string}
+                        name: {type: string}
+                        error: {type: string}
+                        tries: {type: integer}
+                  next:
+                    oneOf:
+                    - {type: 'null'}
+                    - {$ref: '#/components/schemas/MaterialItem'}
+                  history: {type: array, items: {$ref: '#/components/schemas/MaterialItem'}}
+        '401': {$ref: '#/components/responses/E401'}
+  /quiz-attempts:
+    post:
+      operationId: gradePrivateQuiz
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item, picked]
+              properties:
+                item: {type: string}
+                picked: {type: integer, minimum: 0, maximum: 3}
+      responses:
+        '200':
+          description: 首答已记录，刷新题池查看反馈
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: {type: string}
+                  graded: {type: boolean}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /sources:
+    get:
+      operationId: listSources
+      responses:
+        '200':
+          description: 本人材料和最新任务状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                      - $ref: '#/components/schemas/SourceRef'
+                      - type: object
+                        properties:
+                          name: {type: string}
+                          goal_id: {type: string}
+                          state: {enum: [queued, parsing, indexing, ready, failed]}
+                          attempt: {type: integer}
+                          error: {type: string}
+        '401': {$ref: '#/components/responses/E401'}
+    post:
+      operationId: changeSource
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              description: 上传提供 goal_id、name、data。其他动作提供 id、version。替换另传 name、data。
+              properties:
+                action: {enum: [upload, replace, delete, retry]}
+                goal_id: {type: string}
+                id: {type: string}
+                version: {type: integer}
+                name: {type: string, maxLength: 220}
+                data: {type: string, contentEncoding: base64, maxLength: 13981016}
+      responses:
+        '200':
+          description: 操作对应版本。上传后轮询 GET /sources
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceRef'}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /sources/search:
+    post:
+      operationId: searchSources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sources, question]
+              additionalProperties: false
+              properties:
+                sources: {type: array, minItems: 1, maxItems: 20, items: {$ref: '#/components/schemas/SourceRef'}}
+                question: {type: string, minLength: 1, maxLength: 400}
+      responses:
+        '200':
+          description: 所选范围、摘录式回答及前五段原文依据
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scope, hits, answer]
+                properties:
+                  scope: {type: array, items: {$ref: '#/components/schemas/SourceRef'}}
+                  answer: {type: string}
+                  hits: {type: array, maxItems: 5, items: {$ref: '#/components/schemas/Passage'}}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /sources/{id}/{version}/{position}:
+    get:
+      operationId: locatePassage
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer}}
+      - {name: position, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: 同一 PDF 页或相邻段落，按 position 定位
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines: {type: array, items: {$ref: '#/components/schemas/Passage'}}
+        '401': {$ref: '#/components/responses/E401'}
+        '404': {$ref: '#/components/responses/E404'}
+  /reviews:
+    post:
+      operationId: changeMemory
+      summary: 按卡版本记录自评、修改、归属或基线实测
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, version, action]
+              properties:
+                id: {type: string}
+                version: {type: integer, minimum: 1}
+                action: {enum: [edit, pause, resume, anki, return, known, hint, forgot, learn, answer]}
+                value: {type: string, maxLength: 1000, description: 编辑时为正面，复测时为答案}
+                back: {type: string, maxLength: 1000}
+      responses:
+        '200':
+          description: 提交成功后刷新学习快照
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: {type: integer}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /cards/export:
+    get:
+      operationId: exportMemory
+      summary: 只读导出本人全部卡片，客户端保存为无表头 UTF-8 TSV
+      responses:
+        '200':
+          description: ID、Front、Back、Source、Tags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tsv]
+                properties:
+                  tsv: {type: string}
+        '401': {$ref: '#/components/responses/E401'}
+  /cases/{case_id}/submissions:
+    post:
+      operationId: advanceCase
+      summary: 提交本人模拟邮件、收件人回复、提示请求或量表质疑，不对外发送
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      - in: path
+        name: case_id
+        required: true
+        schema: {enum: [campus]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, action]
+              properties:
+                version: {type: integer, minimum: 0}
+                action: {enum: [draft, reply, hint, revise, challenge]}
+                text: {type: string, maxLength: 4000, description: 提示请求留空。初稿和修订稿至少含八个英文单词}
+                dimension: {enum: ['', 事实完整性, 语言依据, 判断与迁移], description: 质疑时指定维度}
+                edition: {type: integer, minimum: 0, description: 质疑的稿件编号，0 表示最近一版}
+      responses:
+        '200':
+          description: 本轮已保存，返回本人练习与当前问题
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Campus'}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /english/turns:
+    post:
+      operationId: advanceEnglish
+      summary: 提交一个英语动作，返回当前题或反馈，旧版本需刷新
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, action]
+              properties:
+                version: {type: integer, minimum: 0}
+                action: {enum: [tutor, exam, retest, answer, hint, explain, retell, next, correct, menu]}
+                value:
+                  type: string
+                  maxLength: 500
+                  description: exam 传词库名，answer 和 retell 传原答，correct 传 syntax、meaning 或 uncertain
+      responses:
+        '200':
+          description: 已提交的英语检查点
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/English'}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /advisor/turns:
+    post:
+      operationId: advanceAdvisor
+      summary: 提交顾问动作并按 SSE 读取本轮进度和最终检查点
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      - in: header
+        name: Last-Event-ID
+        schema: {type: string}
+        description: 与原请求键、原请求体一起重发，从最后收到的事件继续
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, action]
+              properties:
+                version: {type: integer, minimum: 0}
+                action: {enum: [answer, skip, revise, budget, edit, confirm, complete, role]}
+                value: {type: string, maxLength: 500}
+                index: {type: integer, minimum: 0, maximum: 6}
+                module: {$ref: '#/components/schemas/Module'}
+            example: {version: 0, action: answer, value: 独立写改期邮件}
+      responses:
+        '200':
+          description: delta 为进度，committed 携带 Advisor，error 表示该轮未提交
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/E401'}
+        '422': {$ref: '#/components/responses/E422'}
+  /followup:
+    post:
+      operationId: weekAction
+      summary: 自愿参加、退出、分类反馈或提交当前复测动作。成功后刷新 study。
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {enum: [join, leave, feedback, hint, answer]}
+                task: {type: string, maxLength: 64}
+                kind: {enum: [transfer, original, null]}
+                value: {type: string, maxLength: 500, description: 选项原文、拼写或反馈类别}
+      responses:
+        '200':
+          description: 仅接受本人窗口内当前题的首次提交
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved: {const: true}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /study:
+    get:
+      operationId: getStudy
+      summary: 恢复本人的学习入口和错题
+      responses:
+        '200':
+          description: 优先恢复待答会话
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id, latest_attempt_id, reviewing, mistakes, advisor, english, campus, memory, week]
+                properties:
+                  week: {$ref: '#/components/schemas/Week'}
+                  memory: {type: array, items: {$ref: '#/components/schemas/Memory'}}
+                  campus: {$ref: '#/components/schemas/Campus'}
+                  english: {$ref: '#/components/schemas/English'}
+                  advisor: {$ref: '#/components/schemas/Advisor'}
+                  latest_attempt_id: {type: [string, 'null']}
+                  session_id: {type: [string, 'null']}
+                  reviewing: {type: boolean}
+                  mistakes:
+                    type: array
+                    items:
+                      type: object
+                      required: [prompt, due_at, feedback]
+                      properties:
+                        prompt: {type: string}
+                        due_at: {type: string, format: date-time}
+                        feedback: {$ref: '#/components/schemas/Feedback'}
+        '401':
+          $ref: '#/components/responses/E401'
+  /auth/register:
+    post:
+      operationId: register
+      summary: 新建账号
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+            example:
+              username: demo-a
+              password: demo-only-123
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+              example:
+                user_id: A
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /auth/login:
+    post:
+      operationId: login
+      summary: 登录并签发访问令牌
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+            example:
+              username: demo-a
+              password: demo-only-123
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Login'
+              example:
+                user_id: A
+                access_token: demo-token-A
+                token_type: Bearer
+                expires_in: 3600
+        '401':
+          $ref: '#/components/responses/E401'
+        '422':
+          $ref: '#/components/responses/E422'
+  /goals:
+    post:
+      operationId: createGoal
+      summary: 建立学习目标
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoalInput'
+            example:
+              title: 用英语写改期通知
+              daily_minutes: 20
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Goal'
+              example:
+                goal_id: gA
+                title: 用英语写改期通知
+                daily_minutes: 20
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /sessions:
+    post:
+      operationId: startSession
+      summary: 开始练习或打开个人到期卡
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionInput'
+            example:
+              goal_id: gA
+              mode: practice
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              example:
+                session_id: sA
+                goal_id: gA
+                version: 1
+                state: waiting
+                hint_level: 0
+                last_attempt_id: null
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /sessions/{id}:
+    get:
+      operationId: resumeSession
+      summary: 恢复当前会话和上次反馈指针
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        example: sA
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              example:
+                session_id: sA
+                goal_id: gA
+                version: 3
+                state: finished
+                hint_level: 0
+                last_attempt_id: a2
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /sessions/{id}/next:
+    get:
+      operationId: getQuestion
+      summary: 重复读取当前待答题，已结束返回 409 STALE_VERSION 并刷新会话
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        example: sA
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+              example:
+                session_id: sA
+                version: 2
+                attempt_token: tA2
+                item_version_id: q2-v1
+                skill: context_choice
+                prompt: The delay may ___ attendance.
+                options:
+                - id: '1'
+                  text: affect
+                - id: '2'
+                  text: effect
+                - id: '3'
+                  text: affected
+                - id: '4'
+                  text: affecting
+                hint_level: 0
+                hints: []
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /sessions/{id}/hints:
+    post:
+      operationId: requestHint
+      summary: 返回当前题及累计提示，最多两级
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HintInput'
+            example:
+              attempt_token: tA2
+              expected_version: 2
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        example: sA
+      - $ref: '#/components/parameters/RequestKey'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+              example:
+                session_id: sA
+                version: 3
+                attempt_token: tA2
+                item_version_id: q2-v1
+                skill: context_choice
+                prompt: The delay may ___ attendance.
+                options:
+                - id: '1'
+                  text: affect
+                - id: '2'
+                  text: effect
+                - id: '3'
+                  text: affected
+                - id: '4'
+                  text: affecting
+                hint_level: 1
+                hints:
+                - 先看 may 后面需要哪类词。
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /attempts:
+    post:
+      operationId: submitAttempt
+      summary: 按封存键判分并提交学习事件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Submission'
+            example:
+              attempt_token: tA2
+              expected_version: 2
+              option_id: '2'
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Feedback'
+              example:
+                attempt_id: a2
+                session_id: sA
+                version: 3
+                item_version_id: q2-v1
+                submitted_option_id: '2'
+                submitted_text: effect
+                correct: false
+                correct_option_id: '1'
+                explanation: 此处表示影响，may 后接动词原形 affect。
+                hint_level: 0
+                credit: independent
+                next_action: finish
+                due_at: '2026-01-01T09:10:00Z'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /attempts/{id}:
+    get:
+      operationId: getFeedback
+      summary: 恢复本人已提交的原答与当次反馈
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        example: a2
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Feedback'
+              example:
+                attempt_id: a2
+                session_id: sA
+                version: 3
+                item_version_id: q2-v1
+                submitted_option_id: '2'
+                submitted_text: effect
+                correct: false
+                correct_option_id: '1'
+                explanation: 此处表示影响，may 后接动词原形 affect。
+                hint_level: 0
+                credit: independent
+                next_action: finish
+                due_at: '2026-01-01T09:10:00Z'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+  /reviews/due:
+    get:
+      operationId: listDue
+      summary: 按到期时间和卡 ID 排序，返回本人全部已到期项
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Queue'
+              example:
+                as_of: '2026-01-01T09:10:00Z'
+                items:
+                - card_id: c2
+                  goal_id: gA
+                  source_attempt_id: a2
+                  item_version_id: q2-v1
+                  due_at: '2026-01-01T09:10:00Z'
+                  front: The delay may ___ attendance.
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    RequestKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      example: send-A2
+      description: 同一用户的一次业务写操作一个键，原样重放仅用于重试。
+  schemas:
+    Week:
+      type: object
+      required: [status]
+      properties:
+        status: {enum: [invited, active, left]}
+        feedback: {type: [string, 'null']}
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [skill, phase, opens, closes, done]
+            properties:
+              skill: {enum: [识别, 拼写, 应用]}
+              phase: {enum: [pending, open, closed]}
+              opens: {type: string, format: date-time}
+              closes: {type: string, format: date-time}
+              done: {type: integer, minimum: 0, maximum: 2}
+              result:
+                type: array
+                items:
+                  type: object
+                  required: [kind, correct, hinted]
+                  properties:
+                    kind: {enum: [transfer, original]}
+                    correct: {type: [boolean, 'null']}
+                    hinted: {type: boolean}
+        next:
+          type: [object, 'null']
+          required: [task, kind, prompt, options, skill, hint]
+          additionalProperties: false
+          properties:
+            task: {type: string}
+            kind: {enum: [transfer, original]}
+            skill: {type: string}
+            prompt: {type: string}
+            options: {type: array, items: {type: string}}
+            hint: {type: [string, 'null']}
+    MapNode:
+      type: object
+      required: [title, chapter, position, page, paragraph, tip, replacement]
+      properties:
+        title: {type: string}
+        chapter: {type: string}
+        position: {type: [integer, 'null']}
+        page: {type: [integer, 'null']}
+        paragraph: {type: [integer, 'null']}
+        tip: {type: string}
+        replacement: {type: string}
+    Module:
+      type: object
+      additionalProperties: false
+      required: [title, purpose, prerequisite, pitfall, minutes, task, evidence]
+      properties:
+        title: {type: string}
+        purpose: {type: string}
+        extra_prerequisites: {type: array, maxItems: 6, uniqueItems: true, items: {type: integer, minimum: 1}}
+        prerequisite: {type: integer, minimum: 0, description: 前置序号从 1 开始，0 表示无}
+        pitfall: {type: string}
+        minutes: {type: integer, minimum: 1, maximum: 1440}
+        task: {type: string}
+        evidence: {type: string}
+    MaterialItem:
+      type: object
+      required: [item, prompt, options, name, source_id, version, position, skill]
+      properties:
+        item: {type: string}
+        prompt: {type: string}
+        options: {type: array, minItems: 4, maxItems: 4, items: {type: object}}
+        name: {type: string}
+        source_id: {type: string}
+        version: {type: integer}
+        position: {type: integer}
+        skill: {type: string}
+        picked: {type: [integer, 'null']}
+        correct: {type: [boolean, 'null']}
+        solution: {type: [string, 'null'], description: 作答后返回从 0 起算的选项编号}
+        reason: {type: [string, 'null']}
+        evidence: {type: [string, 'null']}
+        diagnosis: {type: [string, 'null']}
+    SourceRef:
+      type: object
+      required: [id, version]
+      properties:
+        id: {type: string}
+        version: {type: integer}
+    Passage:
+      type: object
+      required: [position, page, paragraph, body]
+      properties:
+        position: {type: integer}
+        page: {type: [integer, 'null']}
+        paragraph: {type: integer}
+        body: {type: string}
+        chapter: {type: string}
+        name: {type: string}
+        source_id: {type: string}
+        version: {type: integer}
+        similarity: {type: number}
+        lexical: {type: integer}
+        score: {type: number}
+    Memory:
+      type: object
+      required: [id, version, front, back, source, evidence, due, due_at, mode, phase, level, misses, quiz, result]
+      properties:
+        id: {type: string}
+        version: {type: integer}
+        front: {type: string}
+        back: {type: string}
+        source: {type: string}
+        evidence: {type: array, items: {type: string}}
+        due: {type: boolean}
+        due_at: {type: string, format: date-time}
+        mode: {enum: [app, paused, anki]}
+        phase: {enum: [recall, learn, test, baseline]}
+        level: {type: integer, minimum: 0, maximum: 5}
+        misses: {type: integer}
+        quiz: {type: string}
+        result: {type: string}
+    Campus:
+      type: object
+      required: [version, stage, brief, editions, dialogue, challenges]
+      properties:
+        version: {type: integer, minimum: 0}
+        stage: {enum: [draft, probe, constraint, revise, review]}
+        brief: {type: string}
+        hint: {type: string}
+        dialogue:
+          type: array
+          items:
+            type: object
+            required: [question]
+            properties:
+              question: {type: string}
+              reply: {type: string}
+        editions:
+          type: array
+          items:
+            type: object
+            required: [edition, text]
+            properties:
+              edition: {type: integer}
+              text: {type: string}
+              notes:
+                type: array
+                description: 首次修订后开放
+                items:
+                  type: object
+                  required: [dimension, criterion, quote, met, message]
+                  properties:
+                    dimension: {enum: [事实完整性, 语言依据, 判断与迁移]}
+                    criterion: {type: string}
+                    quote: {type: string}
+                    met: {type: boolean}
+                    message: {type: string}
+        challenges:
+          type: array
+          items:
+            type: object
+            required: [edition, dimension, text]
+            properties:
+              edition: {type: integer}
+              dimension: {type: string}
+              text: {type: string}
+    English:
+      type: object
+      required: [version, stage, books, scores]
+      properties:
+        version: {type: integer, minimum: 0}
+        stage: {enum: [menu, question, probe, retell, feedback, done]}
+        role: {enum: [导师, 考官]}
+        prompt: {type: string}
+        options: {type: array, items: {type: string}}
+        hints: {type: array, items: {type: string}, maxItems: 2}
+        first: {type: string}
+        notice: {type: string}
+        diagnosis: {type: string}
+        cause: {enum: ['', syntax, meaning, uncertain]}
+        repeat: {type: boolean}
+        books:
+          type: array
+          items:
+            type: object
+            required: [book, size]
+            properties:
+              book: {type: string}
+              size: {type: integer}
+        scores:
+          type: array
+          items:
+            type: object
+            required: [skill, count, score, status, events]
+            properties:
+              skill: {type: string}
+              count: {type: integer, maximum: 10}
+              score: {type: number, minimum: 0, maximum: 100}
+              status: {enum: [证据不足, 待巩固, 可推进]}
+              events: {type: array, items: {type: integer}}
+    Advisor:
+      type: object
+      required: [version, role, question, field, profile, draft, active, completed, plan_version]
+      properties:
+        version: {type: integer}
+        role: {type: string}
+        field: {type: [string, 'null']}
+        question: {type: [string, 'null']}
+        profile: {type: object}
+        active_profile: {type: object}
+        draft: {type: array, items: {$ref: '#/components/schemas/Module'}}
+        active: {type: array, items: {$ref: '#/components/schemas/Module'}}
+        completed: {type: array, items: {type: integer}}
+        plan_version: {type: integer}
+        prompt_version: {type: string}
+        source: {type: string}
+        diagnosis: {type: string}
+    Credentials:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          minLength: 8
+          format: password
+          writeOnly: true
+    Account:
+      type: object
+      additionalProperties: false
+      required:
+      - user_id
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+    Login:
+      type: object
+      additionalProperties: false
+      required:
+      - user_id
+      - access_token
+      - token_type
+      - expires_in
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+        access_token:
+          type: string
+          minLength: 1
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        expires_in:
+          type: integer
+          minimum: 1
+    GoalInput:
+      type: object
+      additionalProperties: false
+      required:
+      - title
+      - daily_minutes
+      properties:
+        title:
+          type: string
+          minLength: 1
+        daily_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+    Goal:
+      type: object
+      additionalProperties: false
+      required:
+      - goal_id
+      - title
+      - daily_minutes
+      properties:
+        goal_id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        daily_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+    Start:
+      type: object
+      additionalProperties: false
+      required:
+      - goal_id
+      - mode
+      properties:
+        goal_id:
+          type: string
+          minLength: 1
+        mode:
+          type: string
+          enum:
+          - practice
+    ResumeReview:
+      type: object
+      additionalProperties: false
+      required:
+      - goal_id
+      - mode
+      - card_id
+      properties:
+        goal_id:
+          type: string
+          minLength: 1
+        mode:
+          type: string
+          enum:
+          - review
+        card_id:
+          type: string
+          minLength: 1
+    SessionInput:
+      oneOf:
+      - $ref: '#/components/schemas/Start'
+      - $ref: '#/components/schemas/ResumeReview'
+    Session:
+      type: object
+      additionalProperties: false
+      required:
+      - session_id
+      - goal_id
+      - version
+      - state
+      - hint_level
+      - last_attempt_id
+      properties:
+        session_id:
+          type: string
+          minLength: 1
+        goal_id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 1
+        state:
+          type: string
+          enum:
+          - waiting
+          - finished
+        hint_level:
+          type: integer
+          minimum: 0
+          maximum: 2
+        last_attempt_id:
+          type:
+          - string
+          - 'null'
+    Option:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - text
+      properties:
+        id:
+          type: string
+          minLength: 1
+        text:
+          type: string
+          minLength: 1
+    Question:
+      type: object
+      additionalProperties: false
+      required:
+      - session_id
+      - version
+      - attempt_token
+      - item_version_id
+      - skill
+      - prompt
+      - options
+      - hint_level
+      - hints
+      properties:
+        session_id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 1
+        attempt_token:
+          type: string
+          minLength: 1
+        item_version_id:
+          type: string
+          minLength: 1
+        skill:
+          type: string
+          enum:
+          - recognition
+          - context_choice
+        prompt:
+          type: string
+          minLength: 1
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/Option'
+          minItems: 4
+          maxItems: 4
+          uniqueItems: true
+        hint_level:
+          type: integer
+          minimum: 0
+          maximum: 2
+        hints:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          maxItems: 2
+    HintInput:
+      type: object
+      additionalProperties: false
+      required:
+      - attempt_token
+      - expected_version
+      properties:
+        attempt_token:
+          type: string
+          minLength: 1
+        expected_version:
+          type: integer
+          minimum: 1
+    Submission:
+      type: object
+      additionalProperties: false
+      required:
+      - attempt_token
+      - expected_version
+      - option_id
+      properties:
+        attempt_token:
+          type: string
+          minLength: 1
+        expected_version:
+          type: integer
+          minimum: 1
+        option_id:
+          type: string
+          minLength: 1
+    Feedback:
+      type: object
+      additionalProperties: false
+      required:
+      - attempt_id
+      - session_id
+      - version
+      - item_version_id
+      - submitted_option_id
+      - submitted_text
+      - correct
+      - correct_option_id
+      - explanation
+      - hint_level
+      - credit
+      - next_action
+      - due_at
+      properties:
+        attempt_id:
+          type: string
+          minLength: 1
+        session_id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 1
+        item_version_id:
+          type: string
+          minLength: 1
+        submitted_option_id:
+          type: string
+          minLength: 1
+        submitted_text:
+          type: string
+          minLength: 1
+        correct:
+          type: boolean
+        correct_option_id:
+          type: string
+          minLength: 1
+        explanation:
+          type: string
+          minLength: 1
+        hint_level:
+          type: integer
+          minimum: 0
+          maximum: 2
+        credit:
+          type: string
+          enum:
+          - independent
+          - assisted
+          - practice_only
+        next_action:
+          type: string
+          enum:
+          - next
+          - finish
+        due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    DueCard:
+      type: object
+      additionalProperties: false
+      required:
+      - card_id
+      - goal_id
+      - source_attempt_id
+      - item_version_id
+      - due_at
+      - front
+      properties:
+        card_id:
+          type: string
+          minLength: 1
+        goal_id:
+          type: string
+          minLength: 1
+        source_attempt_id:
+          type: string
+          minLength: 1
+        item_version_id:
+          type: string
+          minLength: 1
+        due_at:
+          type: string
+          format: date-time
+        front:
+          type: string
+          minLength: 1
+    Queue:
+      type: object
+      additionalProperties: false
+      required:
+      - as_of
+      - items
+      properties:
+        as_of:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DueCard'
+    Problem:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+          enum:
+          - UNAUTHENTICATED
+          - NOT_FOUND
+          - KEY_REUSED
+          - STALE_VERSION
+          - ALREADY_SUBMITTED
+          - HINT_LIMIT
+          - NAME_TAKEN
+          - NOT_DUE
+          - INVALID_INPUT
+          - ITEM_RETIRED
+        message:
+          type: string
+          minLength: 1
+  responses:
+    E401:
+      description: 登录失效或凭据错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    E404:
+      description: 资源不存在或不可见
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    E409:
+      description: 请求键、版本或业务状态冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    E422:
+      description: 输入不合法或缺少必填字段
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Problem'

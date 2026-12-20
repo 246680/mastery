@@ -1,0 +1,14 @@
+**
+backend/**
+!backend/*.py
+backend/verify*.py
+backend/mobile_verify.py
+!backend/migrations/
+!backend/migrations/*.sql
+!backend/requirements.txt
+docs/**
+!docs/openapi.yaml
+deploy/**
+!deploy/*.py
+!deploy/wheels/
+!deploy/wheels/*

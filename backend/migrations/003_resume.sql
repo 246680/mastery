@@ -1,0 +1,1 @@
+ALTER TABLE study_session ADD COLUMN created_seq bigint GENERATED ALWAYS AS IDENTITY;

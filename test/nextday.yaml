@@ -1,0 +1,10 @@
+# Disposable P13 rehearsal only. The normal API has no clock override.
+services:
+  api:
+    command:
+      - python
+      - -c
+      - |
+        import os, datetime, pilot
+        os.umask(0o077)
+        pilot.api(os.environ["DATABASE_URL"], lambda: pilot.main.utcnow()+datetime.timedelta(days=1))
