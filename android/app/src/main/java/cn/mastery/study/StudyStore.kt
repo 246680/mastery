@@ -33,16 +33,23 @@ abstract class StudyDatabase : RoomDatabase() {
 class ApiError(val status: Int, val code: String) : IOException(code)
 class TurnError(message: String) : IOException(message)
 
+private fun endpoint(host: String): String {
+    if (BuildConfig.CLOUD_HOST.isEmpty()) return "http://$host"
+    require(host == BuildConfig.CLOUD_HOST)
+    return "https://$host"
+}
+
 internal fun request(
     host: String, path: String, token: String? = null,
-    body: String? = null, key: String? = null
+    body: String? = null, key: String? = null, invite: String = ""
 ): JSONObject {
-    val connection = URL("http://$host/api/v1/$path").openConnection() as HttpURLConnection
+    val connection = URL("${endpoint(host)}/api/v1/$path").openConnection() as HttpURLConnection
     try {
-        connection.connectTimeout = 3000
+        connection.connectTimeout = if (BuildConfig.CLOUD_HOST.isEmpty()) 3000 else 12000
         connection.readTimeout = if (path.startsWith("sources")) 45000 else 5000
         connection.instanceFollowRedirects = false
         connection.useCaches = false
+        if (invite.isNotEmpty()) connection.setRequestProperty("X-Invite", invite)
         token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
         key?.let { connection.setRequestProperty("Idempotency-Key", it) }
         if (body != null) {
@@ -84,9 +91,9 @@ class StudyStore(context: Context) {
 
     fun logout() = prefs.edit().clear().apply()
 
-    fun login(host: String, name: String, password: String, register: Boolean): Account {
+    fun login(host: String, name: String, password: String, register: Boolean, invite: String = ""): Account {
         val body = JSONObject().put("username", name).put("password", password).toString()
-        if (register) request(host, "auth/register", body = body)
+        if (register) request(host, "auth/register", body = body, invite = invite)
         val data = request(host, "auth/login", body = body)
         val account = Account(host, name, data.getString("user_id"), data.getString("access_token"))
         prefs.edit().putString("host", host).putString("name", name)
@@ -151,10 +158,10 @@ class StudyStore(context: Context) {
     }
 
     private fun stream(user: Account, command: JSONObject, local: LocalStudy, progress: (String) -> Unit) {
-        val connection = URL("http://${user.host}/api/v1/advisor/turns").openConnection() as HttpURLConnection
+        val connection = URL("${endpoint(user.host)}/api/v1/advisor/turns").openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 3000
-            connection.readTimeout = 30000
+            connection.connectTimeout = if (BuildConfig.CLOUD_HOST.isEmpty()) 3000 else 12000
+            connection.readTimeout = 80000
             connection.instanceFollowRedirects = false
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")

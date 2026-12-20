@@ -1,4 +1,5 @@
 import json
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from hashlib import scrypt, sha256
@@ -530,7 +531,10 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return perform(body, advance, 200)
 
     @api.post("/auth/register", status_code=201)
-    def register(body: Credentials, db=database):
+    def register(body: Credentials, db=database, x_invite: str = Header("")):
+        invite = os.getenv("MASTERY_INVITE", "")
+        if invite and not secrets.compare_digest(invite.encode(), x_invite.encode()):
+            raise Problem("INVITE_REQUIRED", 403)
         salt = secrets.token_bytes(16)
         row = db.execute(
             """

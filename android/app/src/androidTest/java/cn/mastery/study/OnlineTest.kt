@@ -35,6 +35,9 @@ class OnlineTest {
     private fun login(name: String, register: Boolean) {
         see("用户名").performTextInput(name)
         see("密码").performTextInput("local-test-1234")
+        if (register && BuildConfig.CLOUD_HOST.isNotEmpty()) {
+            see("注册邀请码").performScrollTo().performTextInput("labOnlyP15")
+        }
         if (register) tap("注册并登录") else ui.onNodeWithText("登录").performScrollTo().performClick()
     }
 

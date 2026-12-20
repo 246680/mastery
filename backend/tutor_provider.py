@@ -9,7 +9,8 @@ from pathlib import Path
 import httpx
 
 REV = "1961fbe95a16f03c9e0b79834c4b9344454e42a0"
-MODEL = "Qwen2.5-1.5B-Instruct-Q4_K_M"
+CLOUD = os.getenv("MASTERY_TUTOR_PROVIDER") == "deepseek"
+MODEL = "deepseek-flash" if CLOUD else "Qwen2.5-1.5B-Instruct-Q4_K_M"
 
 
 def schema(text):
@@ -84,10 +85,27 @@ async def generate(job):
         }
         port = int(os.getenv("MASTERY_TUTOR_PORT", "18091"))
         host = os.getenv("MASTERY_TUTOR_HOST", "127.0.0.1")
-        async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-            r = await client.post(
-                f"http://{host}:{port}/v1/chat/completions", json=body
+        url = f"http://{host}:{port}/v1/chat/completions"
+        headers = {}
+        if CLOUD:
+            key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+            if not key:
+                raise RuntimeError("DeepSeek is not configured")
+            url = "https://api.deepseek.com/chat/completions"
+            headers["Authorization"] = "Bearer " + key
+            body.pop("seed")
+            body["thinking"] = {"type": "disabled"}
+            body["response_format"] = {"type": "json_object"}
+            shape = schema("")
+            shape["properties"]["questions"]["items"]["properties"]["evidence"] = {
+                "type": "string",
+                "description": "Copy the selected passage exactly",
+            }
+            body["messages"][0]["content"] += (
+                " Return JSON matching this schema: " + json.dumps(shape)
             )
+        async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
+            r = await client.post(url, json=body, headers=headers)
             r.raise_for_status()
             data = r.json()
         content = data["choices"][0]["message"]["content"]

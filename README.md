@@ -1,3 +1,9 @@
+# Mastery 0.15.0
+
+[P15 HTTPS cloud setup and Android build instructions](deploy/P15.md)
+
+The local trial commands below use the earlier USB workflow.
+
 # Mastery Android learning assistant
 
 P14 source release for local trials. Includes Android, FastAPI, PostgreSQL with pgvector, and the week-one assessment workflow.

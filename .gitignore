@@ -10,6 +10,10 @@ __pycache__/
 
 # Machine-specific configuration, signing and SSH
 *.env
+*.crt
+*.tar.gz
+*.tar
+deepseek.key
 *.p12
 *.pfx
 *.pem

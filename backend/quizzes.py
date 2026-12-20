@@ -202,8 +202,15 @@ def work(url, provider=None):
             "review" if count else "queued" if error and j["tries"] < 2 else "failed"
         )
         db.execute(
-            "UPDATE quiz_job SET state=%s,error=%s,elapsed_ms=elapsed_ms+%s,tokens=tokens+%s,cost_usd=0 WHERE id=%s",
-            (state, "" if count else error or "duplicate", ms, tokens, j["id"]),
+            "UPDATE quiz_job SET state=%s,error=%s,elapsed_ms=elapsed_ms+%s,tokens=tokens+%s,cost_usd=%s WHERE id=%s",
+            (
+                state,
+                "" if count else error or "duplicate",
+                ms,
+                tokens,
+                None if MODEL == "deepseek-flash" else 0,
+                j["id"],
+            ),
         )
     return True
 

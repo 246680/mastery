@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import logging
+import os
 import re
 import threading
 import zipfile
@@ -195,15 +196,36 @@ def encoder():
     tok.enable_truncation(max_length=512)
     tok.enable_padding(pad_id=1, pad_token="<pad>")
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 2
+
+    opts.intra_op_num_threads = 1 if os.getenv("MASTERY_SMALL") else 2
+    if os.getenv("MASTERY_SMALL"):
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
     return tok, ort.InferenceSession(
         str(ROOT / "model_quantized.onnx"), opts, providers=["CPUExecutionProvider"]
     )
 
 
 def vectors(texts, query=False):
+
+    if os.getenv("MASTERY_SHARED_ENCODER"):
+        import httpx
+
+        with httpx.Client(timeout=90, trust_env=False) as client:
+            return [
+                v
+                for i in range(0, len(texts), 8)
+                for v in client.post(
+                    "http://encoder:8090/vectors",
+                    json={"texts": texts[i : i + 8], "query": query},
+                )
+                .raise_for_status()
+                .json()
+            ]
     import numpy as np
 
+    if os.getenv("MASTERY_SMALL") and len(texts) > 1:
+        return [vectors([text], query)[0] for text in texts]
     tok, model = encoder()
     prefix = "query: " if query else "passage: "
     items = tok.encode_batch([prefix + x for x in texts])

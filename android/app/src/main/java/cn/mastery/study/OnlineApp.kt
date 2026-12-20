@@ -20,7 +20,7 @@ import java.time.Instant
 fun OnlineApp(store: StudyStore, demo: () -> Unit) {
     var account by remember { mutableStateOf(store.account()) }
     val trialPort = if (BuildConfig.APPLICATION_ID.endsWith(".week") || BuildConfig.APPLICATION_ID.endsWith(".rehearsal")) 8014 else 8000
-    var host by remember { mutableStateOf(account?.host ?: "127.0.0.1:$trialPort") }
+    var host by remember { mutableStateOf(account?.host ?: BuildConfig.CLOUD_HOST.ifEmpty { "127.0.0.1:$trialPort" }) }
     var expired by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Mist) {
         val user = account
@@ -43,6 +43,7 @@ fun OnlineApp(store: StudyStore, demo: () -> Unit) {
 private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () -> Unit,
                   changeHost: (String) -> Unit, authenticated: (Account) -> Unit) {
     var name by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(if (expired) "登录已过期，请重新登录以继续同步。" else "") }
@@ -55,15 +56,16 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
         busy = true
         scope.launch {
             try {
-                authenticated(withContext(Dispatchers.IO) { store.login(host, name.trim(), password, register) })
+                authenticated(withContext(Dispatchers.IO) { store.login(host, name.trim(), password, register, invite.trim()) })
             } catch (e: ApiError) {
                 message = when (e.status) {
+                    403 -> "请核对注册邀请码。"
                     409 -> "该用户名已注册，请直接登录。"
                     401 -> "用户名或密码有误。"
                     else -> "登录失败，请检查服务和输入。"
                 }
             } catch (e: java.io.IOException) {
-                message = "连接失败，请检查电脑后端和端口转发。"
+                message = if (BuildConfig.CLOUD_HOST.isNotEmpty()) "连接失败，请检查网络、系统时间及服务状态。" else "连接失败，请检查电脑后端和端口转发。"
             } finally {
                 busy = false
             }
@@ -79,6 +81,11 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
                 enabled = !busy, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(password, { password = it }, label = { Text("密码") }, singleLine = true,
                 enabled = !busy, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            if (BuildConfig.CLOUD_HOST.isNotEmpty()) {
+                OutlinedTextField(invite, { invite = it }, label = { Text("注册邀请码（登录可空）") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                Text("云端试用 · 生成学习地图及资料题时会将学习描述或选中片段发送给 DeepSeek。请勿提交敏感信息。", color = Muted)
+            }
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
             Button({ enter(false) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("登录") }
             TextButton({ enter(true) }, enabled = !busy) { Text("注册并登录") }

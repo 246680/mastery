@@ -18,7 +18,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def install():
+def install(extension_only=False):
     ROOT.mkdir(exist_ok=True)
     with httpx.Client(follow_redirects=True, timeout=180) as client:
         upstream = ROOT / ("DeepTutor-" + REV)
@@ -35,6 +35,8 @@ def install():
                         "pyproject.toml",
                     ):
                         z.extract(name, ROOT)
+        if extension_only:
+            return
         server = ROOT / "llama/llama-server.exe"
         if not server.exists():
             archive = client.get(

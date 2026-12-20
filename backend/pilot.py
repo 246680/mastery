@@ -32,7 +32,7 @@ def api(url, clock=main.utcnow):
     @app.get("/health")
     def health():
         readiness(url)
-        return {"status": "ok", "version": "0.14.0"}
+        return {"status": "ok", "version": "0.15.0"}
 
     uvicorn.run(app, host="0.0.0.0", port=8000, access_log=False)
 

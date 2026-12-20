@@ -51,6 +51,10 @@ def main():
     if not re.fullmatch("[a-z0-9][a-z0-9_-]*", project):
         raise ValueError("Invalid Compose project")
     prefix = ["docker", "compose", "-f", "compose.yaml", "-p", project]
+    if os.getenv("MASTERY_CLOUD") == "1":
+        prefix.extend(["-f", "deploy/cloud.yaml"])
+        if os.getenv("MASTERY_OFFLINE") == "1":
+            prefix.extend(["-f", "deploy/offline.yaml"])
 
     def run(*cmd, **kw):
         return subprocess.run([*prefix, *cmd], check=True, **kw)

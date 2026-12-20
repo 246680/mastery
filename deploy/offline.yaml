@@ -1,0 +1,5 @@
+services:
+  db:
+    image: mastery-local:pg16-p15
+  proxy:
+    image: mastery-local:nginx-p15

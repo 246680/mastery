@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: 学有所成 · 学习与私人资料库
-  version: 1.9.0
+  version: 1.10.0
 servers:
 - url: /api/v1
 security:
@@ -474,6 +474,11 @@ paths:
   /auth/register:
     post:
       operationId: register
+      parameters:
+        - in: header
+          name: X-Invite
+          description: 云端试用注册时需提供邀请码
+          schema: {type: string}
       summary: 新建账号
       security: []
       requestBody:
@@ -486,6 +491,8 @@ paths:
               username: demo-a
               password: demo-only-123
       responses:
+        '403':
+          description: 邀请码错误或缺失
         '201':
           description: 成功
           content:

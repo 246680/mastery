@@ -1,0 +1,57 @@
+x-small: &small
+  MASTERY_SHARED_ENCODER: "1"
+  MASTERY_SMALL: "1"
+  MASTERY_INVITE: ${MASTERY_INVITE:?set a private invitation code}
+  MASTERY_TUTOR_PROVIDER: deepseek
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  MALLOC_ARENA_MAX: "2"
+x-log: &logs
+  driver: json-file
+  options: {max-size: 5m, max-file: "3"}
+services:
+  encoder:
+    image: mastery-local:${PILOT_TAG:?set PILOT_TAG}
+    command: ["python","encoder_service.py"]
+    environment:
+      MASTERY_SMALL: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      MALLOC_ARENA_MAX: "2"
+    volumes:
+      - ./backend/.deps/761b726dd34fb83930e26aab4e9ac3899aa1fa78:/srv/backend/.deps/761b726dd34fb83930e26aab4e9ac3899aa1fa78:ro
+    mem_limit: 720m
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8090/health',timeout=4)"]
+      interval: 8s
+      timeout: 6s
+      retries: 10
+  api:
+    depends_on:
+      encoder: {condition: service_healthy}
+    env_file: !override []
+    environment:
+      <<: *small
+      MASTERY_MODELS: '${MASTERY_MODELS:-[]}'
+    mem_limit: 300m
+    logging: *logs
+  worker:
+    environment: *small
+    mem_limit: 330m
+    logging: *logs
+  db:
+    mem_limit: 210m
+    command: ["postgres","-c","shared_buffers=48MB","-c","max_connections=32","-c","work_mem=2MB","-c","maintenance_work_mem=24MB"]
+    logging: *logs
+  proxy:
+    volumes:
+      - ./deploy/cloud.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/local/cloud/${TLS_FOLDER:-ecs15}:/tls:ro
+    ports: !override
+      - "${CLOUD_BIND:-127.0.0.1}:18443:8443"
+    mem_limit: 64m
+    logging: *logs

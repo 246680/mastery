@@ -161,9 +161,19 @@ class Models:
                 response = httpx.post(
                     url,
                     headers={"Authorization": f"Bearer {key}"},
-                    timeout=6,
+                    timeout=32
+                    if provider["base_url"] == "https://api.deepseek.com"
+                    else 6,
                     json={
                         "model": name,
+                        **(
+                            {
+                                "response_format": {"type": "json_object"},
+                                "thinking": {"type": "disabled"},
+                            }
+                            if provider["base_url"] == "https://api.deepseek.com"
+                            else {}
+                        ),
                         "messages": [
                             {"role": "system", "content": prompt},
                             {

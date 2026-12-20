@@ -4,6 +4,8 @@ plugins {
     id("com.google.devtools.ksp") version "2.2.10-2.0.2"
 }
 
+val cloudHost = providers.gradleProperty("cloudHost").orNull ?: ""
+require(cloudHost.matches(Regex("[0-9.:]*")))
 android {
     namespace = "cn.mastery.study"
     compileSdk = 37
@@ -11,8 +13,9 @@ android {
         applicationId = "cn.mastery.study"
         minSdk = 26
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.14.0"
+        buildConfigField("String", "CLOUD_HOST", "\"" + cloudHost + "\"")
+        versionCode = 13
+        versionName = "0.15.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
@@ -20,6 +23,9 @@ android {
         buildConfig = true
     }
     if (providers.gradleProperty("pilot").isPresent) {
+        if (cloudHost.isNotEmpty()) {
+            sourceSets.getByName("release").res.setSrcDirs(listOf("src/cloud/res", rootProject.file("../deploy/local/cloud/res")))
+        }
         val secret = rootProject.file("../deploy/local/key.pass").readText().trim()
         val pilotKey = signingConfigs.create("pilot") {
             storeFile = rootProject.file("../deploy/local/trial.p12")
@@ -30,6 +36,7 @@ android {
         buildTypes.getByName("release") {
             signingConfig = pilotKey
             applicationIdSuffix = when {
+                cloudHost.isNotEmpty() -> if (providers.gradleProperty("cloudTest").isPresent) ".cloud.lab" else ".cloud"
                 providers.gradleProperty("weekTest").isPresent -> ".trial.rehearsal"
                 providers.gradleProperty("weekPilot").isPresent -> ".trial.week"
                 else -> ".trial"
