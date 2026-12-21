@@ -20,6 +20,7 @@ def readiness(url):
         db.execute("SELECT feedback FROM attempt LIMIT 0")
         db.execute("SELECT source_id,version,position FROM passage LIMIT 0")
         db.execute("SELECT digest,content FROM source LIMIT 0")
+        db.execute("SELECT owner FROM learner_profile LIMIT 0")
         db.execute("SELECT submitted_at, hinted_at FROM week_item LIMIT 0")
     if not os.access(originals.folder, os.W_OK):
         raise RuntimeError("Private volume unavailable")
@@ -32,7 +33,7 @@ def api(url, clock=main.utcnow):
     @app.get("/health")
     def health():
         readiness(url)
-        return {"status": "ok", "version": "0.15.0"}
+        return {"status": "ok", "version": "0.19.0"}
 
     uvicorn.run(app, host="0.0.0.0", port=8000, access_log=False)
 

@@ -18,15 +18,15 @@ fun EnglishPractice(state: JSONObject, enabled: Boolean, send: (String, String) 
     val stage = state.getString("stage")
     val menu = stage == "menu"
     val reviewing = stage == "feedback" || stage == "done"
-    Heading(if (menu) "英语训练" else state.getString("role") + " · 英语训练")
+    Heading("英语训练")
     if (menu) {
         Panel {
             Heading("先想一想，再看提示")
             Text("用一则改期通知练习选词、解释和迁移。", color = Muted)
-            Button({ send("tutor", "") }, enabled = enabled) { Text("导师引导") }
+            Button({ send("tutor", "") }, enabled = enabled) { Text("练习语境选词") }
         }
         Panel {
-            Heading("考官测验")
+            Heading("词库测验")
             Text("选词库练识词和拼写，有配套例句时再做语境题。专项复测提供两组新题，建议隔天完成。", color = Muted)
             OutlinedButton({ send("retest", "") }, enabled = enabled) { Text("改期通知专项复测") }
             state.getJSONArray("books").rows().forEach { row ->
@@ -46,7 +46,7 @@ fun EnglishPractice(state: JSONObject, enabled: Boolean, send: (String, String) 
     Panel {
         Text(state.getString("prompt"), fontSize = 21.sp, lineHeight = 29.sp)
         state.textOrNull("first")?.let {
-            Text("导师题首答  $it", color = Muted)
+            Text("语境题首答  $it", color = Muted)
         }
         if (reviewing) {
             val last = state.getJSONArray("records").rows().last()

@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -37,16 +36,16 @@ fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, export: () -> String, 
     Heading("记忆卡")
     Text("按设备时区 $zone 显示 · 自评不计入客观题掌握分", color = Muted)
     if (card == null) {
-        if (cards.isEmpty()) Text("还没有错卡。完成英语训练后，错答会自动归入这里。")
+        if (cards.isEmpty()) Text("还没有错卡。练习中的真实错答会归入这里。")
         else {
-            OutlinedButton({ save.launch("mastery.tsv") }, enabled = enabled) { Text("导出全部到 Anki · TSV") }
+            OutlinedButton({ save.launch("mastery.tsv") }, enabled = enabled) { Text("导出本目标到 Anki · TSV") }
             if (message.isNotBlank()) Text(message)
         }
         cards.sortedByDescending { it.getBoolean("due") }.forEachIndexed { index, c ->
             val status = when (c.getString("mode")) {
                 "anki" -> "Anki · 外部进度未知"
                 "paused" -> "已暂停"
-                else -> if (c.getBoolean("due")) "现在复习" else date.format(Instant.parse(c.getString("due_at")))
+                else -> if (c.getBoolean("due")) "现在复习" else date.reviewTime(c.textOrNull("due_at")) ?: "时间待同步"
             }
             OutlinedButton({ selected = c.getString("id") }, modifier = Modifier.fillMaxWidth()) {
                 Text("卡片 ${index+1} · ${c.getString("source")} · $status")
@@ -74,11 +73,21 @@ fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, export: () -> String, 
         Text(when (mode) {
             "anki" -> "已交给 Anki · 外部进度未知"
             "paused" -> "提醒已暂停"
-            else -> "第 ${card.getInt("level")} 档 · 到期 " + date.format(Instant.parse(card.getString("due_at")))
+            else -> "第 ${card.getInt("level")} 档 · 到期 " + (date.reviewTime(card.textOrNull("due_at")) ?: "时间待同步")
         }, color = Pine)
-        if (card.getString("result").isNotBlank()) Text(card.getString("result"))
+        if ((!due || phase=="learn") && card.getString("result").isNotBlank()) Text(card.getString("result"))
+        val courseCard = !card.isNull("module")
         val testing = phase == "test" || phase == "baseline"
-        if (testing && due) {
+        if (courseCard && due && !editing && !flipped && phase != "learn") {
+            Panel {
+                Heading(if (testing) "独立复测" else "主动回忆")
+                Text(front)
+                var answer by remember { mutableStateOf("") }
+                OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("不看答案，先写下来") }, enabled = enabled)
+                Button({ act("check", answer) }, enabled = enabled && answer.isNotBlank()) { Text("交给 AI 核对") }
+                if (!testing) TextButton({flipped=true},enabled=enabled) { Text("翻面自评") }
+            }
+        } else if (testing && due) {
             Panel {
                 Heading(if (phase == "test") "换题复测" else "基线复测")
                 Text(card.getString("quiz"))
@@ -96,7 +105,7 @@ fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, export: () -> String, 
                     Text(back, color = Pine)
                     val evidence = card.getJSONArray("evidence")
                     repeat(evidence.length()) { Text(evidence.getString(it), color = Muted) }
-                    if (due && phase == "learn") Button({ act("learn") }, enabled = enabled) { Text("已重学，换题验证") }
+                    if (due && phase == "learn") Button({ act("learn") }, enabled = enabled) { Text(if(courseCard) "已重学，独立复测" else "已重学，换题验证") }
                     else if (due) {
                         Button({ act("known") }, enabled = enabled) { Text("独立答对") }
                         OutlinedButton({ act("hint") }, enabled = enabled) { Text("提示后答对") }

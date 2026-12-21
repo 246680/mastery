@@ -6,6 +6,8 @@ plugins {
 
 val cloudHost = providers.gradleProperty("cloudHost").orNull ?: ""
 require(cloudHost.matches(Regex("[0-9.:]*")))
+val replaceStudio = providers.gradleProperty("replaceStudio").isPresent
+if (replaceStudio) require(cloudHost.isNotEmpty() && providers.gradleProperty("pilot").isPresent)
 android {
     namespace = "cn.mastery.study"
     compileSdk = 37
@@ -14,8 +16,9 @@ android {
         minSdk = 26
         targetSdk = 37
         buildConfigField("String", "CLOUD_HOST", "\"" + cloudHost + "\"")
-        versionCode = 13
-        versionName = "0.15.0"
+        manifestPlaceholders["appTitle"] = if (providers.gradleProperty("studio").isPresent) "学有所成·本地" else "学有所成"
+        versionCode = if (replaceStudio) 24 else 23
+        versionName = "0.19.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
@@ -36,7 +39,9 @@ android {
         buildTypes.getByName("release") {
             signingConfig = pilotKey
             applicationIdSuffix = when {
+                replaceStudio -> ".trial.studio"
                 cloudHost.isNotEmpty() -> if (providers.gradleProperty("cloudTest").isPresent) ".cloud.lab" else ".cloud"
+                providers.gradleProperty("studio").isPresent -> ".trial.studio"
                 providers.gradleProperty("weekTest").isPresent -> ".trial.rehearsal"
                 providers.gradleProperty("weekPilot").isPresent -> ".trial.week"
                 else -> ".trial"

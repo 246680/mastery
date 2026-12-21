@@ -1,8 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="学有所成" android:allowBackup="false"
+    <application android:label="${appTitle}" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/book">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

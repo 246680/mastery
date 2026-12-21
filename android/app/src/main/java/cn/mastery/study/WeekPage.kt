@@ -5,7 +5,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import org.json.JSONObject
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -59,7 +58,9 @@ fun WeekPage(state: JSONObject, enabled: Boolean, send: (JSONObject) -> Unit) {
                         else -> "等待开放"
                     }
                     Text(row.getString("skill")+" · "+status+" · "+row.getInt("done")+"/2",color=Pine)
-                    Text(time.format(Instant.parse(row.getString("opens")))+" 至 "+time.format(Instant.parse(row.getString("closes")))+" 前")
+                    val opens = time.reviewTime(row.textOrNull("opens"))
+                    val closes = time.reviewTime(row.textOrNull("closes"))
+                    Text(if (opens != null && closes != null) "$opens 至 $closes 前" else "复测时间待同步")
                     row.optJSONArray("result")?.rows()?.forEach { result ->
                         val label=if(result.getString("kind")=="transfer") "新题" else "原题"
                         val grade=when {

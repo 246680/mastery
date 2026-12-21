@@ -25,11 +25,11 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal val Pine = Color(0xFF12594F)
-internal val Leaf = Color(0xFFD5F6AE)
-internal val Ink = Color(0xFF172F2B)
-internal val Muted = Color(0xFF586E69)
-internal val Mist = Color(0xFFF3F6F4)
+internal val Pine = Color(0xFFC2410C)
+internal val Leaf = Color(0xFFFDBA74)
+internal val Ink = Color(0xFF111317)
+internal val Muted = Color(0xFF5B6170)
+internal val Mist = Color(0xFFFFFFFF)
 internal val Round = RoundedCornerShape(22.dp)
 internal val stamp = DateTimeFormatter.ofPattern("M 月 d 日  HH:mm").withZone(ZoneId.systemDefault())
 
@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("prototype", MODE_PRIVATE)
         val saved = prefs.getString("lesson", null)?.let(::decode) ?: Lesson()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Pine, background = Mist, onSurface = Ink)) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Pine, background = Mist, surface = Mist, onSurface = Ink, onBackground = Ink)) {
                 var demo by remember { mutableStateOf(false) }
                 if (BuildConfig.DEBUG && demo) {
                     BackHandler { demo = false }
@@ -274,7 +274,7 @@ internal fun Heading(title: String) {
 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = Color.White, shape = Round, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = Stone, shape = Round, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }

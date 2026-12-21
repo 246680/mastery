@@ -4,7 +4,9 @@ import base64
 import json
 import time
 from io import BytesIO
+from pathlib import Path
 from uuid import uuid4
+from zipfile import ZipFile
 
 import jsonschema
 import pgserver
@@ -144,6 +146,59 @@ def verify(client, url):
         assert expected in h["body"] and any(
             expected in r["body"] for r in request(link(h))["lines"]
         )
+    fixtures = (
+        Path(__file__).resolve().parents[1] / "android/app/src/androidTest/assets"
+    )
+    for file in ("Lesson.ppt", "Lesson.pptx"):
+        slides = change("upload", name=file.upper(), raw=(fixtures / file).read_bytes())
+        wait(slides)
+        for q, page, answer in [
+            ("astronomy workshop", 2, "Room 518"),
+            ("夜间观测集合点", 3, "星河广场"),
+        ]:
+            hit = ask(q, slides)["hits"][0]
+            assert hit["page"] == page and answer in hit["body"]
+            assert any(
+                l["page"] == page and answer in l["body"]
+                for l in request(link(hit))["lines"]
+            )
+            request(link(hit), token=b, status=404)
+        change("delete", slides)
+    for file in ("book.md", "table.csv"):
+        source = change(
+            "upload",
+            name=file,
+            raw=(file + ",Campus shuttle starts at station nine.").encode(),
+        )
+        wait(source)
+        assert "station nine" in ask("Campus shuttle", source)["hits"][0]["body"]
+    bad = change("upload", name="bad.pptx", raw=b"not a slide")
+    assert "损坏" in wait(bad, "failed")["error"]
+    change("upload", name="other.exe", raw=b"bad", status=422)
+    book = BytesIO()
+    with ZipFile(book, "w") as z:
+        z.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="urn:x" xmlns:r="urn:rel"><sheets><sheet name="Info" r:id="rId1"/></sheets></workbook>',
+        )
+        z.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        z.writestr(
+            "xl/sharedStrings.xml",
+            '<sst xmlns="urn:x"><si><t>Geology lesson</t></si></sst>',
+        )
+        z.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet xmlns="urn:x"><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Room 700</t></is></c></row></sheetData></worksheet>',
+        )
+    sheet = change("replace", bad, name="table.xlsx", raw=book.getvalue())
+    wait(sheet)
+    assert (
+        ask("Geology lesson", sheet)["hits"][0]["body"] == "Geology lesson | Room 700"
+    )
+    print("PPT/PPTX/MD/CSV/XLSX import, search, citation, replacement and isolation OK")
     blank = BytesIO()
     canvas = Canvas(blank)
     canvas.showPage()

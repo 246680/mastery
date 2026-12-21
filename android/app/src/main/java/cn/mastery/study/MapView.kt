@@ -40,6 +40,19 @@ fun planTree(modules: List<JSONObject>): JSONObject {
     return tree.first()
 }
 
+// Keep every module visible at first fit, even when prerequisites form a long chain.
+internal fun courseTree(goal: String, modules: List<JSONObject>, completed: Int): JSONObject {
+    val root = branch(goal)
+    modules.forEachIndexed { i, module ->
+        val prefix = if (i < completed) "✓ " else ""
+        val node = branch("$prefix${i+1} · " + module.getString("title"))
+            .put("index", i).put("collapsed", true)
+        node.getJSONArray("children").put(branch(module.getString("task")).put("index", i))
+        root.getJSONArray("children").put(node)
+    }
+    return root
+}
+
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun MapView(tree: JSONObject, select: (Int) -> Unit) {

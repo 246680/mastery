@@ -21,7 +21,7 @@ fun clearMaps(context: Context, user: Account, id: String) {
 }
 
 @Composable
-fun MapsPage(user: Account, initial: JSONObject?, library: () -> Unit) {
+fun MapsPage(user: Account, goal:String, legacy:Boolean, initial: JSONObject?, library: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember(user) { cache(context,user) }
     var source by remember { mutableStateOf(initial) }
@@ -63,7 +63,7 @@ fun MapsPage(user: Account, initial: JSONObject?, library: () -> Unit) {
                 } else {
                     doc = result
                     offline = false
-                    if (result.getInt("revision") > 0) prefs.edit().putString(key,result.toString()).apply()
+                    if (result.getInt("revision") > 0) prefs.edit().putString(key,result.put("goal_id",goal).toString()).apply()
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: ApiError) {
@@ -90,6 +90,7 @@ fun MapsPage(user: Account, initial: JSONObject?, library: () -> Unit) {
         Text("最近保存 · 支持离线阅读", color = Pine)
         prefs.all.toSortedMap().values.forEach { raw ->
             val saved = JSONObject(raw.toString())
+            if(saved.optString("goal_id")!=goal && !(legacy && !saved.has("goal_id"))) return@forEach
             TextButton({
                 source = saved
                 kind = saved.getString("kind")

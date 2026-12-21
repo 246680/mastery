@@ -17,6 +17,7 @@ import originals
 import psycopg
 import quizzes
 from fetch_encoder import REV, ROOT
+from office_text import ParseError, office_paragraphs
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -85,7 +86,8 @@ def change(db, owner, c):
     if (
         not raw
         or len(raw) > LIMIT
-        or Path(c.name).suffix.lower() not in (".pdf", ".docx", ".txt")
+        or Path(c.name).suffix.lower()
+        not in (".pdf", ".docx", ".txt", ".ppt", ".pptx", ".md", ".csv", ".xlsx")
         or "\0" in c.name
     ):
         raise ValueError
@@ -121,13 +123,12 @@ def change(db, owner, c):
     return ref
 
 
-class ParseError(Exception):
-    pass
-
-
 def paragraphs(name, raw):
     stream = io.BytesIO(raw)
-    if name.lower().endswith(".pdf"):
+    extension = Path(name).suffix.lower()
+    if extension in (".ppt", ".pptx", ".xlsx"):
+        yield from office_paragraphs(extension, raw)
+    elif extension == ".pdf":
         from pypdf import PdfReader
 
         pdf = PdfReader(stream)

@@ -29,16 +29,193 @@ class OnlineTest {
     private fun tap(label: String) {
         val target = hasText(label, substring = true) and isEnabled() and hasClickAction()
         ui.waitUntil(20000) { ui.onAllNodes(target).fetchSemanticsNodes().size == 1 }
-        ui.onNode(target).performScrollTo().performClick()
+        val node = ui.onNode(target)
+        if(!node.isDisplayed()) node.performScrollTo()
+        node.performClick()
     }
 
-    private fun login(name: String, register: Boolean) {
-        see("用户名").performTextInput(name)
-        see("密码").performTextInput("local-test-1234")
-        if (register && BuildConfig.CLOUD_HOST.isNotEmpty()) {
-            see("注册邀请码").performScrollTo().performTextInput("labOnlyP15")
+    private fun login(name: String, register: Boolean, training:Boolean=true, secret:String="local-test-1234") {
+        see("用户名")
+        ui.onNodeWithText("用户名").assertExists()
+        if(register) ui.onNodeWithText("注册").performClick()
+        val fields=ui.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput(name)
+        fields[1].performTextInput(secret)
+        if (register && BuildConfig.CLOUD_HOST.isNotEmpty()) fields[2].performScrollTo().performTextInput("labOnlyP15")
+        ui.onAllNodesWithText(if(register)"注册" else "登录").onLast().performScrollTo().performClick()
+        if(training) openTraining()
+    }
+
+    private fun openTraining(){
+        tap("英语学习")
+        tap("单词闪卡")
+        tap("更多英语练习")
+    }
+
+    private fun openProfile() {
+        val icon=hasContentDescription("个人中心") and isEnabled()
+        ui.waitUntil(20000) { ui.onAllNodes(icon).fetchSemanticsNodes().isNotEmpty() }
+        val node=ui.onNode(icon)
+        if(!node.isDisplayed()) node.performScrollTo()
+        node.performClick()
+        see("退出账号").assertIsDisplayed()
+    }
+
+    private fun exitAccount() {
+        openProfile()
+        tap("退出账号")
+        tap("确认退出")
+        see("用户名")
+    }
+
+    private fun prepareLogin() {
+        val icon = hasContentDescription("个人中心") and isEnabled()
+        ui.waitUntil(20000) {
+            ui.onAllNodesWithText("用户名").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodes(icon).fetchSemanticsNodes().isNotEmpty()
         }
-        if (register) tap("注册并登录") else ui.onNodeWithText("登录").performScrollTo().performClick()
+        if (ui.onAllNodes(icon).fetchSemanticsNodes().isNotEmpty()) exitAccount()
+    }
+
+    private fun pickAvatar() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val resolver=inst.targetContext.contentResolver
+        val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME,"profile-test.jpg")
+            put(MediaStore.MediaColumns.MIME_TYPE,"image/jpeg")
+        }))
+        val monitor=object: Instrumentation.ActivityMonitor(){
+            override fun onStartActivity(intent:Intent):Instrumentation.ActivityResult? {
+                if(intent.action!=Intent.ACTION_GET_CONTENT) return null
+                Assert.assertEquals("image/*",intent.type)
+                return Instrumentation.ActivityResult(Activity.RESULT_OK,Intent().setData(uri))
+            }
+        }
+        try {
+            val photo=Bitmap.createBitmap(720,480,Bitmap.Config.ARGB_8888)
+            photo.eraseColor(android.graphics.Color.rgb(200,87,50))
+            resolver.openOutputStream(uri)!!.use { photo.compress(Bitmap.CompressFormat.JPEG,90,it) }
+            inst.addMonitor(monitor)
+            tap("选择头像")
+            see("恢复默认").assertExists()
+        } finally {
+            inst.removeMonitor(monitor)
+            resolver.delete(uri,null,null)
+        }
+    }
+
+    @Test fun accountMenu() {
+        prepareLogin()
+        val username="Profile"+System.currentTimeMillis()
+        login(username,true,false)
+        openProfile()
+        see("学习统计").assertExists()
+        tap("编辑资料")
+        ui.onNode(hasSetTextAction()).performTextInput("小禾")
+        pickAvatar()
+        tap("保存")
+        see("个人资料已更新")
+        see("小禾").assertExists()
+        tap("修改密码")
+        val fields=ui.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput("local-test-1234")
+        fields[1].performTextInput("local-test-5678")
+        fields[2].performScrollTo().performTextInput("local-test-5678")
+        tap("保存")
+        see("密码已修改")
+        tap("退出账号")
+        tap("确认退出")
+        login(username,false,false,"local-test-5678")
+        tap("英语学习")
+        tap("单词闪卡")
+        tap("查看释义")
+        tap("记住了")
+        see("已学 1")
+        tap("返回任务")
+        ui.onNodeWithText("首页").performClick()
+        openProfile()
+        see("小禾").assertExists()
+        see("学习新词").assertExists()
+        tap("查看全部")
+        see("已显示全部记录").assertExists()
+        ui.onNodeWithContentDescription("返回").performClick()
+        tap("编辑资料")
+        tap("恢复默认")
+        tap("保存")
+        see("个人资料已更新")
+    }
+
+    @Test fun wordDeck() {
+        prepareLogin()
+        login("Words"+System.currentTimeMillis(),true,false)
+        tap("英语学习")
+        tap("今日任务")
+        see("下一步").assertExists()
+        tap("收起")
+        tap("单词闪卡")
+        see("notice").assertExists()
+        ui.onNodeWithText("通知").assertDoesNotExist()
+        tap("查看释义")
+        ui.onNodeWithText("通知").assertExists()
+        tap("忘了")
+        see("delay").assertExists()
+        see("下一批复习").assertExists()
+        tap("查看释义")
+        tap("记住了")
+        see("已学 2").assertExists()
+        tap("返回任务")
+        see("今日新词 3").assertExists()
+        tap("单词闪卡")
+        see("confirm").assertExists()
+        see("下一批复习").assertExists()
+        repeat(3) {
+            tap("查看释义")
+            tap("记住了")
+            see("已学 ${it+3}").assertExists()
+        }
+        see("本轮已完成").assertExists()
+        tap("返回任务")
+        see("下次复习").assertExists()
+        tap("单词闪卡")
+        see("下一批复习").assertExists()
+    }
+
+    @Test fun goalStudio() {
+        prepareLogin()
+        login("Studio"+System.currentTimeMillis(),true,false)
+        tap("新建任务")
+        ui.onNode(hasSetTextAction()).performTextInput("英语")
+        ui.onNodeWithContentDescription("发送").performClick()
+        see("直接生成地图").assertExists()
+        ui.onNodeWithContentDescription("返回").performClick()
+        see("今日任务").assertExists()
+        ui.onNodeWithText("首页").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("英语")
+        tap("规划中")
+        tap("继续 · 一起规划")
+        tap("直接生成地图")
+        ui.waitUntil(90000) { ui.onAllNodesWithText("导图就绪",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        tap("折叠")
+        see("分支已折叠").assertExists()
+        tap("展开")
+        see("分支已展开").assertExists()
+        ui.onNodeWithText("2").performScrollTo().performClick()
+        see("2. ").assertExists()
+        tap("对话")
+        ui.onNodeWithContentDescription("打开工具菜单").performClick()
+        tap("闪卡")
+        see("还没有错卡").assertExists()
+        tap("返回对话")
+        ui.onNodeWithContentDescription("返回").performClick()
+        tap("今日任务")
+        see("学习目的").assertExists()
+        see("练习安排").assertExists()
+        tap("收起")
+        ui.onNodeWithText("首页").performClick()
+        ui.onNodeWithContentDescription("清空").performClick()
+        openTraining()
+        see("七日复测").assertExists()
+        exitAccount()
     }
 
     private fun answer(label: String, value: String) {
@@ -49,55 +226,96 @@ class OnlineTest {
     @Test fun library() {
         login("libraryStudent", true)
         tap("私人资料库")
-        val inst = InstrumentationRegistry.getInstrumentation()
-        val resolver = inst.targetContext.contentResolver
-        fun upload(name: String, mime: String, query: String, expected: String) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            }
-            val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-            val monitor = object : Instrumentation.ActivityMonitor() {
-                override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
-                    if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
-                    return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
-                }
-            }
-            try {
-                resolver.openOutputStream(uri)!!.use { out -> inst.context.assets.open(name).use { it.copyTo(out) } }
-                inst.addMonitor(monitor)
-                tap("导入资料")
-                see("$name · v1 · 可用").assertExists()
-            } finally {
-                inst.removeMonitor(monitor)
-                resolver.delete(uri, null, null)
-            }
-            see("向资料提问").performScrollTo().performTextReplacement(query)
-            tap("检索已选资料 · 1 份")
-            tap("查看引用 1 · $name")
-            see("引用段落").assertExists()
-            see(expected).assertExists()
-            if (name == "Guide.txt") {
-                see("返回检索结果").performScrollTo()
-                ui.waitForIdle()
-                inst.targetContext.openFileOutput("citation.png", 0).use {
-                    inst.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
-                }
-                tap("用此段生成测验")
-                see("提交命题").performClick()
-                see("命题已提交").assertExists()
-                tap("用此段生成测验")
-                ui.onNodeWithText("进阶难度").assertIsOff().performClick().assertIsOn()
-                see("提交命题").performClick()
-            }
-            tap("返回检索结果")
-        }
         upload("Guide.txt","text/plain","Where is orientation held?","Room 305")
         upload("Campus.pdf", "application/pdf", "Where is orientation held?", "Room 305")
         upload("Update.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Friday workshop", "11:00")
         upload("Note.txt", "text/plain", "签到地点", "星光礼堂")
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
+    }
+
+    @Test fun importSlides() {
+        prepareLogin()
+        login("Slides"+System.currentTimeMillis(), true, false)
+        tap("英语学习")
+        tap("资料库")
+        upload("Lesson.pptx", "application/octet-stream", "astronomy workshop", "Room 518")
+        upload("Lesson.ppt", "application/vnd.ms-powerpoint", "夜间观测集合点", "星河广场")
+    }
+
+    @Test fun planFromLibrary() {
+        prepareLogin()
+        login("Plan"+System.currentTimeMillis(),true,false)
+        tap("新建任务")
+        tap("选资料")
+        tap("导入新资料")
+        upload("Lesson.pptx","application/octet-stream","astronomy workshop","Room 518")
+        tap("返回对话")
+        tap("选资料")
+        tap("Lesson.pptx")
+        tap("使用 1 份")
+        ui.onNode(hasSetTextAction()).performTextInput("一周内独立用英文介绍课件三节活动，地点零错误。初学者，每晚20分钟，直接规划。")
+        ui.onNodeWithContentDescription("发送").performClick()
+        ui.waitUntil(120000){ ui.onAllNodesWithText("查看六项要素",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        tap("查看六项要素")
+        for (label in listOf("目标与达标标准","内容范围","时间安排","每日任务","动作与方法","资源与工具","前置条件","规划依据")){
+            see(label).performScrollTo()
+        }
+        ui.onAllNodesWithText("Lesson.pptx · v1",substring=true).onFirst().performScrollTo().performClick()
+        see("关闭").assertExists()
+        ui.waitUntil(10000) {
+            ui.onAllNodes(hasAnyAncestor(isDialog()) and (hasText("Orientation overview",substring=true) or hasText("Room 518",substring=true) or
+                hasText("星河广场",substring=true))).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("原文无法读取",substring=true).assertDoesNotExist()
+    }
+
+    private fun upload(name: String, mime: String, query: String, expected: String) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val resolver = inst.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        }
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
+                Assert.assertEquals("*/*", intent.type)
+                Assert.assertFalse(intent.hasExtra(Intent.EXTRA_MIME_TYPES))
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+            }
+        }
+        try {
+            resolver.openOutputStream(uri)!!.use { out -> inst.context.assets.open(name).use { it.copyTo(out) } }
+            inst.addMonitor(monitor)
+            tap("导入资料")
+            see("$name · v1 · 可用").assertExists()
+        } finally {
+            inst.removeMonitor(monitor)
+            resolver.delete(uri, null, null)
+        }
+        see("向资料提问").performScrollTo().performTextReplacement(query)
+        tap("检索已选资料 · 1 份")
+        tap("查看引用 1 · $name")
+        see("引用段落").assertExists()
+        see(expected).assertExists()
+        if (name=="Lesson.pptx") see("第 2 张幻灯片").assertExists()
+        if (name=="Lesson.ppt") see("第 3 张幻灯片").assertExists()
+        if (name == "Guide.txt") {
+            see("返回检索结果").performScrollTo()
+            ui.waitForIdle()
+            inst.targetContext.openFileOutput("citation.png", 0).use {
+                inst.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            tap("用此段生成测验")
+            see("提交命题").performClick()
+            see("命题已提交").assertExists()
+            tap("用此段生成测验")
+            ui.onNodeWithText("进阶难度").assertIsOff().performClick().assertIsOn()
+            see("提交命题").performClick()
+        }
+        tap("返回检索结果")
     }
 
     private fun selectNode(index: Int) {
@@ -169,6 +387,7 @@ class OnlineTest {
     }
 
     @Test fun mapOffline() {
+        openTraining()
         tap("思维导图")
         tap("Guide.txt · 复述图")
         see("显示上次保存").assertExists()
@@ -178,6 +397,7 @@ class OnlineTest {
     }
 
     @Test fun mapForgot() {
+        openTraining()
         tap("记忆卡 ·")
         tap("Guide.txt")
         tap("翻面查看")
@@ -186,6 +406,7 @@ class OnlineTest {
     }
 
     @Test fun mapRetest() {
+        openTraining()
         tap("记忆卡 ·")
         tap("Guide.txt")
         tap("翻面查看")
@@ -196,7 +417,7 @@ class OnlineTest {
         tap("提交复测")
         see("实测正确").assertExists()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
     }
 
     @Test fun interview() {
@@ -208,6 +429,7 @@ class OnlineTest {
     }
 
     @Test fun plan() {
+        openTraining()
         tap("继续顾问访谈")
         answer("基础", "Beginner")
         answer("每日分钟", "20")
@@ -235,13 +457,13 @@ class OnlineTest {
         see("已启用第 2 版").assertExists()
         see("1. Email basics").assertExists()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
     }
 
     @Test fun tutor() {
         login("planner", false)
         tap("英语训练")
-        tap("导师引导")
+        tap("练习语境选词")
         tap("effect")
         tap("申请线索")
         tap("再给一条线索")
@@ -252,6 +474,7 @@ class OnlineTest {
     }
 
     @Test fun exam() {
+        openTraining()
         tap("继续英语训练")
         see("用自己的话复述").performTextReplacement("may takes the base form affect meaning influence")
         tap("提交复述")
@@ -280,7 +503,7 @@ class OnlineTest {
         tap("提交拼写")
         see("本轮任务已完成").assertExists()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
     }
 
     @Test fun mailDraft() {
@@ -297,6 +520,7 @@ class OnlineTest {
     }
 
     @Test fun mailReview() {
+        openTraining()
         tap("继续改期邮件")
         tap("请求思路提示")
         see("已使用提示").assertExists()
@@ -314,7 +538,7 @@ class OnlineTest {
         tap("记录质疑")
         see("待人工复核").assertExists()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
     }
 
     @Test fun firstRun() {
@@ -346,7 +570,7 @@ class OnlineTest {
         see("等待开放").assertExists()
         ui.onNodeWithText("提交七日答案").assertDoesNotExist()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
     }
 
     @Test fun weekTransfer() {
@@ -361,6 +585,7 @@ class OnlineTest {
     }
 
     @Test fun weekOriginal() {
+        openTraining()
         tap("七日复测 · 有待答任务")
         see("已用提示").assertExists()
         ui.onNodeWithText("affect").performScrollTo().performClick()
@@ -372,6 +597,7 @@ class OnlineTest {
     }
 
     @Test fun pilotAnswer() {
+        openTraining()
         tap("继续学习")
         see("先看 may").assertExists()
         tap("effect")
@@ -407,6 +633,7 @@ class OnlineTest {
     }
 
     @Test fun loseResponse() {
+        openTraining()
         tap("继续学习")
         see("先看 may").assertExists()
         tap("effect")
@@ -415,6 +642,7 @@ class OnlineTest {
     }
 
     @Test fun offlineRestart() {
+        openTraining()
         see("离线只读").assertExists()
         tap("查看缓存题目")
         see("The delay").assertExists()
@@ -422,25 +650,26 @@ class OnlineTest {
     }
 
     @Test fun recovered() {
+        openTraining()
         see("今天的任务做完了").assertExists()
         see("暂无到期复习").assertExists()
         tap("错因卡  ·  1 张")
         see("原答  effect").assertExists()
         tap("返回今日")
-        tap("退出账号")
+        exitAccount()
         login("studentB", true)
         see("错因卡  ·  0 张").assertExists()
         ui.onNodeWithText("查看上次反馈").assertDoesNotExist()
-        tap("退出账号")
+        exitAccount()
         login("studentA", false)
         see("错因卡  ·  1 张").assertExists()
     }
 
     @Test fun memory() {
-        tap("退出账号")
+        exitAccount()
         login("planner", false)
         tap("记忆卡 ·")
-        see("导出全部").assertExists()
+        see("导出本目标").assertExists()
         tap("· spell ·")
         tap("翻面查看")
         tap("独立答对")
@@ -460,7 +689,7 @@ class OnlineTest {
         tap("提交复测")
         see("实测正确").assertExists()
         val store = StudyStore(InstrumentationRegistry.getInstrumentation().targetContext)
-        val rows = store.exportCards(store.account()!!).trimEnd().lines().map { it.split('\t') }
+        val rows = store.exportCards(store.account()!!, "english", true).trimEnd().lines().map { it.split('\t') }
         Assert.assertTrue(rows.all { it.size == 5 })
         Assert.assertTrue(rows.any { it[1] == "Spell the verb for influence." })
         tap("全部记忆卡")
@@ -472,6 +701,7 @@ class OnlineTest {
     }
 
     @Test fun relearn() {
+        openTraining()
         tap("记忆卡 ·")
         tap("· syntax ·")
         tap("翻面查看")
@@ -483,6 +713,7 @@ class OnlineTest {
     }
 
     @Test fun review() {
+        openTraining()
         tap("开始复测")
         see("到期复测").assertExists()
         see("The delay").assertExists()

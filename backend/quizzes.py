@@ -285,10 +285,10 @@ def review(db, id, action, reviewer, reason):
     )
 
 
-def pool(db, owner):
+def pool(db, owner, goal_id=""):
     jobs = db.execute(
-        "SELECT j.id,j.state,j.skill,j.difficulty,j.error,j.tries,s.name FROM quiz_job j JOIN source s ON s.id=j.source_id WHERE j.owner=%s ORDER BY created DESC LIMIT 30",
-        (owner,),
+        "SELECT j.id,j.state,j.skill,j.difficulty,j.error,j.tries,s.name FROM quiz_job j JOIN source s ON s.id=j.source_id WHERE j.owner=%s AND (%s='' OR s.goal_id=%s) ORDER BY created DESC LIMIT 30",
+        (owner, goal_id, goal_id),
     ).fetchall()
     rows = db.execute(
         """SELECT d.item,i.prompt,i.options,s.name,j.source_id,j.version,j.position,j.skill,
@@ -298,8 +298,8 @@ def pool(db, owner):
         + JOIN
         + """
     JOIN item_version i ON i.id=d.item LEFT JOIN quiz_attempt a ON a.draft=d.id
-    WHERE j.owner=%s AND i.active AND d.status='approved' ORDER BY a.at DESC NULLS LAST,j.created,d.id""",
-        (owner,),
+    WHERE j.owner=%s AND (%s='' OR s.goal_id=%s) AND i.active AND d.status='approved' ORDER BY a.at DESC NULLS LAST,j.created,d.id""",
+        (owner, goal_id, goal_id),
     ).fetchall()
     if jobs and jobs[0]["state"] == "failed":
         rows.sort(key=lambda r: r["picked"] is None and r["skill"] != jobs[0]["skill"])

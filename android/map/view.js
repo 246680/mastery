@@ -1,10 +1,10 @@
 import {Markmap} from 'markmap-view'
 const signal = key => { document.title = 'map:'+key+':'+Date.now() }
-function safe({title,index,children}) {
+function safe({title,index,children,collapsed}) {
   const text=document.createElement('span')
   text.textContent=title
   return {content:index==null ? text.innerHTML : '<span data-index="'+Number(index)+'">'+text.innerHTML+'</span>',
-    children:(children||[]).map(safe)}
+    payload:{fold:collapsed ? 1 : 0}, children:(children||[]).map(safe)}
 }
 const svg=document.querySelector('svg')
 const map=new Markmap(svg,{duration:100,maxWidth:205,spacingVertical:10,spacingHorizontal:36,

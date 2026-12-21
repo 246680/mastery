@@ -8,14 +8,17 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 import campus
+import courses
 import english
 import followup
+import learner
 import lexicon
 import library
 import memory
 import mindmaps
 import psycopg
 import quizzes
+import wordcards
 import yaml
 from advisor import Models, Turn, graph_for, stream_turn
 from advisor import latest as advisor_state
@@ -37,6 +40,11 @@ class Input(BaseModel):
 class Credentials(Input):
     username: Text
     password: str = Field(min_length=8)
+
+
+class PasswordChange(Input):
+    current: str = Field(min_length=1)
+    new: str = Field(min_length=8, max_length=256, pattern=r"\S")
 
 
 class Goal(Input):
@@ -399,6 +407,20 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
 
     write = Depends(writer)
 
+    @api.post("/courses/turns")
+    def course_turn(body: courses.Command, perform=write):
+        def save(db, owner):
+            try:
+                return courses.submit(db, owner, body, clock())
+            except courses.Unavailable as exc:
+                raise Problem("MODEL_UNAVAILABLE", 503) from exc
+            except LookupError as exc:
+                raise Problem("STALE_VERSION") from exc
+            except ValueError as exc:
+                raise Problem("INVALID_INPUT", 422) from exc
+
+        return perform(body, save, 200)
+
     @api.post("/followup")
     def submit_week(body: followup.Command, perform=write):
         def save(db, owner):
@@ -445,8 +467,8 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return perform(body, create, 202)
 
     @api.get("/quiz-jobs")
-    def quiz_pool(db=database, owner=user):
-        return quizzes.pool(db, owner)
+    def quiz_pool(goal_id: str = "", db=database, owner=user):
+        return quizzes.pool(db, owner, goal_id)
 
     @api.post("/quiz-attempts")
     def quiz_answer(body: quizzes.Answer, perform=write):
@@ -493,6 +515,8 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         def change(db, owner):
             try:
                 return memory.apply(db, owner, body, clock(), graph)
+            except courses.Unavailable as exc:
+                raise Problem("MODEL_UNAVAILABLE", 503) from exc
             except LookupError as exc:
                 raise Problem("STALE_VERSION") from exc
             except TimeoutError as exc:
@@ -503,8 +527,21 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return perform(body, change, 200)
 
     @api.get("/cards/export")
-    def export_cards(db=database, owner=user):
-        return {"tsv": memory.export(memory.cards(db, owner, clock()))}
+    def export_cards(
+        goal_id: str = "", include_legacy: bool = False, db=database, owner=user
+    ):
+        rows = memory.cards(db, owner, clock())
+        return {
+            "tsv": memory.export(
+                [
+                    r
+                    for r in rows
+                    if not goal_id
+                    or r["goal_id"] == goal_id
+                    or (include_legacy and not r["goal_id"])
+                ]
+            )
+        }
 
     @api.post("/cases/{case_id}/submissions")
     def submit_case(case_id: Literal["campus"], body: campus.Turn, perform=write):
@@ -549,7 +586,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
     @api.post("/auth/login")
     def login(body: Credentials, db=database):
         row = db.execute(
-            "SELECT * FROM account WHERE username=%s", (body.username,)
+            "SELECT * FROM account WHERE username=%s FOR UPDATE", (body.username,)
         ).fetchone()
         if not row or not secrets.compare_digest(
             password_hash(body.password, row["salt"]), row["password_hash"]
@@ -566,6 +603,57 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
             "token_type": "Bearer",
             "expires_in": 3600,
         }
+
+    @api.post("/profile")
+    def edit_profile(body: learner.ProfileEdit, db=database, owner=user):
+        try:
+            return learner.save(db, owner, body)
+        except ValueError as exc:
+            raise Problem("INVALID_AVATAR", 422) from exc
+
+    @api.get("/profile/history")
+    def activity(offset: int = 0, db=database, owner=user):
+        if offset < 0 or offset > 2147483647:
+            raise Problem("INVALID_INPUT", 422)
+        return learner.history(db, owner, offset, 20)
+
+    @api.post("/auth/password")
+    def change_password(
+        body: PasswordChange, db=database, owner=user, authorization: str = Header("")
+    ):
+        # Keep credentials out of the study command queue and receipt table.
+        row = db.execute(
+            "SELECT salt,password_hash FROM account WHERE id=%s FOR UPDATE", (owner,)
+        ).fetchone()
+        digest = sha256(authorization.partition(" ")[2].encode()).digest()
+        if not db.execute(
+            "SELECT 1 FROM login_token WHERE digest=%s AND owner=%s AND expires_at>%s",
+            (digest, owner, clock()),
+        ).fetchone():
+            raise Problem("UNAUTHENTICATED", 401)
+        if not secrets.compare_digest(
+            password_hash(body.current, row["salt"]), row["password_hash"]
+        ):
+            raise Problem("WRONG_PASSWORD", 403)
+        if body.current == body.new:
+            raise Problem("SAME_PASSWORD", 422)
+        salt = secrets.token_bytes(16)
+        db.execute(
+            "UPDATE account SET salt=%s,password_hash=%s WHERE id=%s",
+            (salt, password_hash(body.new, salt), owner),
+        )
+        db.execute(
+            "DELETE FROM login_token WHERE owner=%s AND digest<>%s", (owner, digest)
+        )
+        return {"changed": True}
+
+    @api.post("/auth/logout")
+    def sign_out(db=database, owner=user, authorization: str = Header("")):
+        digest = sha256(authorization.partition(" ")[2].encode()).digest()
+        db.execute(
+            "DELETE FROM login_token WHERE owner=%s AND digest=%s", (owner, digest)
+        )
+        return {"signed_out": True}
 
     @api.post("/goals")
     def goal(body: Goal, perform=write):
@@ -656,8 +744,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
             ).fetchone()
         )["feedback"]
 
-    @api.get("/study")
-    def study(db=database, owner=user):
+    def active_session(db, owner):
         # Select a resumable round before a finished lesson. Ignore obsolete reviews.
         session = db.execute(
             """
@@ -671,6 +758,30 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
             """,
             (owner,),
         ).fetchone()
+        return session
+
+    @api.post("/word-reviews")
+    def review_word(body: wordcards.Review, perform=write):
+        def submit(db, owner):
+            session = active_session(db, owner)
+            try:
+                return wordcards.review(
+                    db,
+                    owner,
+                    body,
+                    clock(),
+                    courses.snapshot(db, owner),
+                    session and session["goal_id"],
+                )
+            except LookupError as exc:
+                raise Problem("STALE_VERSION") from exc
+
+        return perform(body, submit, 200)
+
+    @api.get("/study")
+    def study(db=database, owner=user):
+        session = active_session(db, owner)
+        states = courses.snapshot(db, owner)
         cards = db.execute(
             """
             SELECT i.prompt, a.feedback, rs.due_at
@@ -686,7 +797,15 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
             "SELECT attempt_id FROM learning_event WHERE owner=%s AND attempt_id IS NOT NULL ORDER BY seq DESC LIMIT 1",
             (owner,),
         ).fetchone()
+        activity_summary = learner.summary(db, owner, clock())
         return {
+            "profile": learner.profile(db, owner),
+            "activity": activity_summary,
+            "courses": states,
+            "word_decks": wordcards.decks(
+                db, owner, clock(), states, session and session["goal_id"]
+            ),
+            "streak": activity_summary["streak"],
             "week": followup.view(db, owner, clock()),
             "advisor": advisor_state(db, owner),
             "english": english.view(db, owner),

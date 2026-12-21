@@ -11,7 +11,7 @@ private val statusLabels = mapOf("queued" to "排队中", "running" to "命题�
     "failed" to "生成失败，可练已发布库存题", "published" to "已发布", "closed" to "已关闭")
 
 @Composable
-fun QuizPage(user: Account, enabled: Boolean, snapshot: JSONObject, submit: (JSONObject) -> Unit) {
+fun QuizPage(user: Account, goal:String, enabled: Boolean, snapshot: JSONObject, submit: (JSONObject) -> Unit) {
     val scope = rememberCoroutineScope()
     var pool by remember { mutableStateOf<JSONObject?>(null) }
     var notice by remember { mutableStateOf("") }
@@ -21,7 +21,7 @@ fun QuizPage(user: Account, enabled: Boolean, snapshot: JSONObject, submit: (JSO
     LaunchedEffect(snapshot, refresh) {
         do {
             try {
-                val loaded = withContext(Dispatchers.IO) { request(user.host, "quiz-jobs", user.token) }
+                val loaded = withContext(Dispatchers.IO) { request(user.host, "quiz-jobs?goal_id=$goal", user.token) }
                 pool = loaded
                 notice = ""
                 if (loaded.getJSONArray("jobs").rows().none { it.getString("state") in listOf("queued","running","review") }) break

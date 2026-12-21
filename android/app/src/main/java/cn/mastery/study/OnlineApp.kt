@@ -1,6 +1,10 @@
 package cn.mastery.study
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,18 +12,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import java.time.Instant
 
 @Composable
 fun OnlineApp(store: StudyStore, demo: () -> Unit) {
     var account by remember { mutableStateOf(store.account()) }
-    val trialPort = if (BuildConfig.APPLICATION_ID.endsWith(".week") || BuildConfig.APPLICATION_ID.endsWith(".rehearsal")) 8014 else 8000
+    val trialPort = if (BuildConfig.APPLICATION_ID.endsWith(".studio")) 8016 else if (BuildConfig.APPLICATION_ID.endsWith(".week") || BuildConfig.APPLICATION_ID.endsWith(".rehearsal")) 8014 else 8000
     var host by remember { mutableStateOf(account?.host ?: BuildConfig.CLOUD_HOST.ifEmpty { "127.0.0.1:$trialPort" }) }
     var expired by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Mist) {
@@ -71,24 +73,33 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
             }
         }
     }
-    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Spacer(Modifier.height(28.dp))
-        Text("学有所成", fontSize = 32.sp, color = Pine)
-        Heading("登录后继续学习")
-        Panel {
-            OutlinedTextField(name, { name = it }, label = { Text("用户名") }, singleLine = true,
-                enabled = !busy, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(password, { password = it }, label = { Text("密码") }, singleLine = true,
-                enabled = !busy, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            if (BuildConfig.CLOUD_HOST.isNotEmpty()) {
-                OutlinedTextField(invite, { invite = it }, label = { Text("注册邀请码（登录可空）") },
-                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                Text("云端试用 · 生成学习地图及资料题时会将学习描述或选中片段发送给 DeepSeek。请勿提交敏感信息。", color = Muted)
+    var register by remember { mutableStateOf(false) }
+    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.height(44.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(34.dp).background(Ink,CircleShape),contentAlignment=Alignment.Center) {
+                Text("知",color=Leaf,fontWeight=FontWeight.Bold,fontSize=20.sp)
             }
-            if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
-            Button({ enter(false) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("登录") }
-            TextButton({ enter(true) }, enabled = !busy) { Text("注册并登录") }
+            Text("学有所成",fontWeight=FontWeight.Bold,fontSize=20.sp)
+        }
+        Row(Modifier.fillMaxWidth().background(Stone,CircleShape).padding(4.dp)){
+            for(tab in listOf(false,true)) {
+                val active=tab==register
+                Surface({register=tab;message=""},enabled=!busy,shape=CircleShape,
+                    modifier=Modifier.weight(1f).height(44.dp),color=if(active) Ink else Stone){
+                    Box(contentAlignment=Alignment.Center){
+                        Text(if(tab)"注册" else "登录",color=if(active) Color.White else Muted,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(1.dp))
+        AuthField("用户名",if(register)"设置用户名" else "输入用户名",name,!busy){name=it}
+        AuthField("密码",if(register)"设置密码（至少 8 位）" else "输入密码",password,!busy,true){password=it}
+        if(register && BuildConfig.CLOUD_HOST.isNotEmpty()) AuthField("注册邀请码","输入邀请码",invite,!busy){invite=it}
+        if(message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.error)
+        Button({enter(register)},enabled=!busy,shape=Tile,modifier=Modifier.fillMaxWidth().height(52.dp)){
+            Text(if(busy)"请稍候…" else if(register)"注册" else "登录",fontWeight=FontWeight.Bold,fontSize=16.sp)
         }
         if (BuildConfig.DEBUG) {
             Text("开发服务器  $host", color = Muted)
@@ -99,13 +110,17 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
     }
 }
 
-private enum class Screen { Home, Question, Result, Cards, Advisor, English, Campus, Memory, Library, Quiz, Maps, Week }
+internal enum class Screen { Goals, Profile, Course, Words, Chat, Plan, Home, Question, Result, Cards, Advisor, English, Campus, Memory, Library, Quiz, Maps, Week }
 
 @Composable
 private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Unit) {
     var data by remember { mutableStateOf(JSONObject()) }
     var mapSource by remember { mutableStateOf<JSONObject?>(null) }
-    var screen by remember { mutableStateOf(Screen.Home) }
+    var screen by remember { mutableStateOf(Screen.Goals) }
+    var profileParent by remember { mutableStateOf(Screen.Goals) }
+    var selectedGoal by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var toolParent by remember { mutableStateOf(Screen.Course) }
     var busy by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -127,8 +142,8 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 notice = e.message ?: "请刷新后重试"
             } catch (e: ApiError) {
                 if (e.status == 401) logout(true)
-                online = false
-                notice = if (e.status in 400..499) "进度已变化，请刷新后继续。" else "服务暂不可用，当前只读。"
+                online = e.status == 503 || e.status == 422
+                notice = if(e.status==409 && path=="courses/turns") "进度或资料版本已变化，请重新同步并检查所选资料。" else if (e.status==503) "AI 暂时无法完成这轮对话，进度已保留，请重试。" else if (e.status==422) "请检查输入或刷新后重试。" else if (e.status in 400..499) "进度已变化，请刷新后继续。" else "服务暂不可用，当前只读。"
             } catch (e: java.io.IOException) {
                 online = false
                 notice = "离线只读 · 连接恢复后请重新同步"
@@ -148,10 +163,44 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     LaunchedEffect(user, online, screen) {
         while (true) {
             delay(if (online) 30000 else 8000)
-            if (!online || screen == Screen.Home) sync()
+            if (!online || screen in listOf(Screen.Home, Screen.Goals, Screen.Course, Screen.Words)) sync()
         }
     }
-    BackHandler(screen != Screen.Home) { if (!busy) screen = Screen.Home }
+    val englishId = data.optJSONObject("session")?.optString("goal_id").orEmpty()
+    val isEnglish = selectedGoal == englishId
+    val courses = data.optJSONArray("courses")?.rows().orEmpty()
+    val course = courses.find { it.optString("id")==selectedGoal }
+    val canChat = data.has("courses")
+    val deck=data.optJSONObject("word_decks")?.optJSONObject(selectedGoal)
+    fun up() {
+        screen = when(screen) {
+            Screen.Profile -> profileParent
+            Screen.Course, Screen.Goals -> Screen.Goals
+            Screen.Chat, Screen.Plan -> if (course==null && !isEnglish) Screen.Goals else Screen.Course
+            Screen.Home -> Screen.Course
+            Screen.Question, Screen.Result, Screen.Cards, Screen.Advisor, Screen.Campus, Screen.Week, Screen.English -> Screen.Home
+            else -> toolParent
+        }
+    }
+    fun tool(next:Screen) {
+        if (busy) return
+        toolParent=screen
+        mapSource=null
+        screen=next
+    }
+    BackHandler(screen != Screen.Goals) { if (!busy) up() }
+    val drafts=remember(selectedGoal){mutableStateMapOf<String,String>()}
+    var chosen by remember(selectedGoal) { mutableStateOf<List<JSONObject>?>(null) }
+    val selected=chosen ?: course?.optJSONArray("sources")?.rows().orEmpty()
+    fun turn(action:String,value:String,index:Int) {
+        val body=JSONObject().put("id",selectedGoal).put("action",action)
+            .put("version",course?.optInt("version")?:0).put("value",value).put("index",index)
+        if(action in listOf("start","plan","answer","ask")) body.put("sources",org.json.JSONArray(selected.map {
+            JSONObject().put("id",it.getString("id")).put("version",it.getInt("version"))
+        }))
+        if(action=="draft") toolParent=Screen.Chat
+        sync("courses/turns",body,if(action=="draft") Screen.Library else Screen.Chat)
+    }
     val question = data.optJSONObject("question")
     val feedback = data.optJSONObject("feedback")
     val cards = data.optJSONArray("mistakes")?.rows().orEmpty()
@@ -161,25 +210,63 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     val count = if (reviewing || question == null) 2 else if (question.getString("item_version_id") == "q1-v1") 0 else 1
     val englishVersion = if (screen == Screen.English) data.optJSONObject("english")?.optInt("version") else null
     val campus = data.optJSONObject("campus")
-    val memories = data.optJSONArray("memory")?.rows().orEmpty()
+    val allCards = data.optJSONArray("memory")?.rows().orEmpty()
+    val memories = allCards.filter { it.textOrNull("goal_id")==selectedGoal || (isEnglish && it.textOrNull("goal_id")==null) }
     val ready = memories.count { it.getBoolean("due") }
     val mailVersion = if (screen == Screen.Campus) campus?.optInt("version") else null
     var mailText by remember(user.id, campus?.optString("stage"), campus?.optJSONArray("editions")?.length()) {
         mutableStateOf<String?>(null)
     }
     fun openMail() { if (!busy) screen = Screen.Campus }
+    if (screen == Screen.Chat || screen == Screen.Plan) {
+        GoalChat(user,selectedGoal,selected,{chosen=it},drafts,course,isEnglish,screen==Screen.Plan,busy,enabled,notice,{ sync() },{ up() },::turn,::tool)
+        return
+    }
+    if(screen==Screen.Profile) {
+        ProfilePage(user,data,enabled,busy,notice,::up,{sync()}, { profile ->
+            data=JSONObject(data.toString()).put("profile",profile)
+            sync()
+        },logout)
+        return
+    }
+    val avatar=data.optJSONObject("profile")?.textOrNull("avatar")
+    fun profile() {
+        profileParent=screen
+        screen=Screen.Profile
+    }
+    val tabbed=screen in listOf(Screen.Goals,Screen.Course)
+    Column(Modifier.safeDrawingPadding().fillMaxSize()){
     key(screen, question?.optString("attempt_token"), englishVersion, mailVersion) {
-        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (screen == Screen.Home) {
-                    Text(user.name, color = Pine, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    TextButton({ sync() }, enabled = !busy) { Text("刷新") }
-                    TextButton({ logout(false) }, enabled = !busy) { Text("退出账号") }
+                if(screen==Screen.Goals) {
+                    Column(Modifier.weight(1f)){
+                        val date=java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("M 月 d 日 · E", java.util.Locale.CHINA))
+                        Text(date,color=Muted,fontSize=13.sp)
+                        Text("学有所成",fontSize=28.sp,fontWeight=FontWeight.Bold)
+                    }
+                    Badge("连续 ${data.optInt("streak")} 天",icon=R.drawable.ui_flame)
+                    ProfileButton(avatar,!busy,::profile)
+                } else if(screen==Screen.Course){
+                    TextButton({up()},enabled=!busy){Glyph(R.drawable.ui_arrow_left);Text(" 首页",color=Ink)}
+                    Spacer(Modifier.weight(1f))
+                    Badge("●  "+(course?.phase() ?: "待规划"))
                 } else {
-                    TextButton({ screen = Screen.Home }, enabled = !busy) {
+                    TextButton({ up() }, enabled = !busy) {
                         val interviewing = screen == Screen.Advisor && data.optJSONObject("advisor")?.isNull("field") == false
-                        Text(if (screen == Screen.Question || interviewing) "暂停学习" else "返回今日")
+                        Text(when {
+                            screen==Screen.Course -> "‹  全部目标"
+                            screen == Screen.Question || interviewing -> "暂停学习"
+                            screen==Screen.Home -> "‹  英语学习"
+                            screen==Screen.Words -> "‹  返回任务"
+                            screen in listOf(Screen.Maps,Screen.Quiz,Screen.Memory,Screen.Library) -> when(toolParent){Screen.Chat,Screen.Plan->"‹  返回对话";Screen.Home->"返回今日";else->"‹  返回"}
+                            else -> "返回今日"
+                        })
+                    }
+                    if(screen==Screen.Home) {
+                        Spacer(Modifier.weight(1f))
+                        ProfileButton(avatar,!busy,::profile)
                     }
                 }
             }
@@ -196,15 +283,32 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 if (!busy) screen = Screen.English
             }
             when (screen) {
+                Screen.Chat, Screen.Plan, Screen.Profile -> Unit
+                Screen.Goals -> GoalList(query,{ query=it },courses,englishId,allCards,canChat,enabled) { id ->
+                    if(!busy) {
+                        selectedGoal=id ?: java.util.UUID.randomUUID().toString()
+                        screen=if(id==null) Screen.Chat else Screen.Course
+                    }
+                }
+                Screen.Course -> GoalOverview(user.id,course,isEnglish,ready,memories.size,canChat,enabled,
+                    { screen=Screen.Chat }, { screen=Screen.Plan }, deck,::tool)
+                Screen.Words -> WordPage(deck,isEnglish,enabled,{screen=Screen.Home}) { card, rating ->
+                    sync("word-reviews",JSONObject().put("goal_id",selectedGoal)
+                        .put("word",card.getString("word")).put("version",card.getInt("version")).put("rating",rating))
+                }
                 Screen.Week -> data.optJSONObject("week")?.let { WeekPage(it, enabled) { body -> sync("followup",body) } }
-                Screen.Quiz -> QuizPage(user, enabled, data) { answer -> sync("quiz-attempts", answer) }
-                Screen.Library -> LibraryPage(user, data.getJSONObject("session").getString("goal_id")) {
+                Screen.Quiz -> QuizPage(user, selectedGoal, enabled, data) { answer -> sync("quiz-attempts", answer) }
+                Screen.Library -> LibraryPage(user, selectedGoal) {
                     mapSource = it
                     screen = Screen.Maps
                 }
-                Screen.Maps -> MapsPage(user, mapSource) { screen = Screen.Library }
-                Screen.Memory -> MemoryPage(memories, enabled, { store.exportCards(user) }) {
-                    sync("reviews", it)
+                Screen.Maps -> MapsPage(user,selectedGoal,isEnglish, mapSource) { screen=Screen.Library }
+                Screen.Memory -> {
+                    memories.filter { it.optString("phase")=="learn" && !it.isNull("module") }.distinctBy { it.optInt("module") }.forEach {
+                        val i=it.getInt("module")
+                        OutlinedButton({ turn("revisit","",i) },enabled=enabled){ Text("回到模块 ${i+1} 补学") }
+                    }
+                    MemoryPage(memories, enabled, { store.exportCards(user,selectedGoal,isEnglish) }) { sync("reviews", it) }
                 }
                 Screen.Campus -> if (campus != null) {
                     CampusMail(campus, enabled, mailText, { mailText = it }) { action, text, dimension, edition ->
@@ -214,7 +318,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 }
                 Screen.English -> if (english != null) {
                     if (english.getString("stage") == "menu") {
-                        TextButton({ screen = Screen.Quiz }, enabled = enabled) { Text("练习已审核的材料题") }
+                        TextButton({ tool(Screen.Quiz) }, enabled = enabled) { Text("练习已审核的材料题") }
                     }
                     EnglishPractice(english, enabled) { action, value ->
                         sync("english/turns", JSONObject().put("version", english.getInt("version"))
@@ -222,12 +326,6 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                     }
                 }
                 Screen.Advisor -> if (advisor != null) {
-                    if (campus != null && advisor.getString("role") == "案例") {
-                        TextButton(onClick = ::openMail) { Text("进入改期邮件实战") }
-                    }
-                    if (english != null && advisor.getString("role") in listOf("导师", "考官")) {
-                        TextButton(onClick = ::openEnglish) { Text("进入英语训练") }
-                    }
                     key(advisor.getInt("version")) {
                         Advisor(advisor, enabled) { body ->
                             sync("advisor/turns", body.put("version", advisor.getInt("version")))
@@ -240,7 +338,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                             Text(if(week.optJSONObject("next") != null) "七日复测 · 有待答任务" else "七日复测")
                         }
                     }
-                    if (advisor != null && due.isEmpty()) {
+                    if (advisor != null && (!canChat || BuildConfig.DEBUG || advisor.optInt("version")>0) && due.isEmpty()) {
                         MapEntry(advisor) { if (!busy) screen = Screen.Advisor }
                     }
                     val label = when {
@@ -251,13 +349,13 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                         else -> "继续学习"
                     }
                     Hero(count, label) { if (!busy) screen = Screen.Question }
-                    Button({ screen = Screen.Quiz }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Button({ tool(Screen.Quiz) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                         Text("材料测验")
                     }
-                    Button({ screen = Screen.Library }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Button({ tool(Screen.Library) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                         Text("私人资料库")
                     }
-                    Button({ mapSource = null; screen = Screen.Maps }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Button({ mapSource = null; tool(Screen.Maps) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("思维导图")
                     }
                     if (english != null) {
@@ -276,14 +374,14 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                     }
                     Heading("复习安排")
                     if (data.has("memory")) {
-                        Button({ screen = Screen.Memory }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Button({ tool(Screen.Memory) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                             Text("记忆卡 · $ready 张到期 / 共 ${memories.size} 张")
                         }
                     }
                     Panel {
                         Text(if (due.isEmpty()) "固定题 · 暂无到期复习" else "固定题 · 有 ${due.size} 张卡片到期")
                         if (cards.isNotEmpty() && due.isEmpty()) {
-                            Text("下次复习  " + stamp.format(Instant.parse(cards.first().getString("due_at"))))
+                            stamp.reviewTime(cards.first().textOrNull("due_at"))?.let { Text("下次复习  $it") }
                         }
                         if (due.isNotEmpty() && !reviewing && question == null) {
                             Button({
@@ -295,7 +393,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                         TextButton({ screen = Screen.Cards }) { Text("错因卡  ·  ${cards.size} 张") }
                     }
                     if (feedback != null) TextButton({ screen = Screen.Result }) { Text("查看上次反馈") }
-                    if (advisor != null && due.isNotEmpty()) {
+                    if (advisor != null && (!canChat || BuildConfig.DEBUG || advisor.optInt("version")>0) && due.isNotEmpty()) {
                         MapEntry(advisor) { if (!busy) screen = Screen.Advisor }
                     }
                 }
@@ -308,7 +406,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                             Text(card.getString("prompt"), fontSize = 20.sp)
                             Text("原答  " + result.getString("submitted_text"))
                             Text(result.getString("explanation"), color = Pine)
-                            Text("下次复习  " + stamp.format(Instant.parse(card.getString("due_at"))))
+                            stamp.reviewTime(card.textOrNull("due_at"))?.let { Text("下次复习  $it") }
                         }
                     }
                 }
@@ -322,7 +420,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                             "practice_only" -> "看过解析，本次记为复练"
                             else -> "独立作答"
                         }, color = Muted)
-                        feedback.textOrNull("due_at")?.let { Text("下次复习  " + stamp.format(Instant.parse(it))) }
+                        stamp.reviewTime(feedback.textOrNull("due_at"))?.let { Text("下次复习  $it") }
                     }
                     if (!feedback.getBoolean("correct")) TextButton({ screen = Screen.Cards }) { Text("查看错因卡") }
                     Action(if (question == null) "完成练习" else "下一题") {
@@ -357,5 +455,10 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 }
             }
         }
+    }
+    if(tabbed && data.has("session")) Tabs(screen,!busy){ target ->
+        if (selectedGoal.isEmpty() || (course==null && !isEnglish)) selectedGoal=englishId
+        screen=target
+    }
     }
 }

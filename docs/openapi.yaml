@@ -1,12 +1,70 @@
 openapi: 3.1.0
 info:
   title: 学有所成 · 学习与私人资料库
-  version: 1.10.0
+  version: 1.19.0
 servers:
 - url: /api/v1
 security:
 - bearer: []
 paths:
+  /profile:
+    post:
+      operationId: editProfile
+      summary: 修改本人昵称与头像，昵称为空值时显示用户名，省略头像则沿用原图
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LearnerProfile'}
+      responses:
+        '200':
+          description: 保存后的个人资料
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearnerProfile'}
+        '401': {$ref: '#/components/responses/E401'}
+        '422': {$ref: '#/components/responses/E422'}
+  /profile/history:
+    get:
+      operationId: activityHistory
+      summary: 本人学习记录，按时间倒序每页最多 20 条
+      parameters:
+      - {name: offset, in: query, schema: {type: integer, default: 0, minimum: 0}}
+      responses:
+        '200':
+          description: 学习记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryPage'}
+        '401': {$ref: '#/components/responses/E401'}
+        '422': {$ref: '#/components/responses/E422'}
+  /auth/password:
+    post:
+      operationId: changePassword
+      summary: 校验当前密码，更新密码并撤销其他登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current, new]
+              properties:
+                current: {type: string, writeOnly: true, format: password}
+                new: {type: string, writeOnly: true, format: password, minLength: 8, maxLength: 256}
+      responses:
+        '200': {description: 已修改密码}
+        '401': {$ref: '#/components/responses/E401'}
+        '403': {description: 当前密码不正确}
+        '422': {$ref: '#/components/responses/E422'}
+  /auth/logout:
+    post:
+      operationId: signOut
+      summary: 撤销当前登录
+      responses:
+        '200': {description: 已退出}
+        '401': {$ref: '#/components/responses/E401'}
   /maps/{id}/{version}/{kind}:
     get:
       operationId: readPrivateMap
@@ -105,6 +163,8 @@ paths:
         '429': {description: 超出每账号 24 小时 20 个任务的额度}
     get:
       operationId: privateQuizPool
+      parameters:
+      - {in: query, name: goal_id, schema: {type: string}}
       responses:
         '200':
           description: 本人近期任务、一道未作答的已发布题和已作答记录
@@ -198,7 +258,7 @@ paths:
               type: object
               additionalProperties: false
               required: [action]
-              description: 上传提供 goal_id、name、data。其他动作提供 id、version。替换另传 name、data。
+              description: 支持 PDF、DOCX、PPT、PPTX、XLSX、UTF-8 TXT、MD、CSV，每份不超过 10 MiB。上传提供 goal_id、name、data。其他动作提供 id、version。替换另传 name、data。
               properties:
                 action: {enum: [upload, replace, delete, retry]}
                 goal_id: {type: string}
@@ -280,8 +340,8 @@ paths:
               properties:
                 id: {type: string}
                 version: {type: integer, minimum: 1}
-                action: {enum: [edit, pause, resume, anki, return, known, hint, forgot, learn, answer]}
-                value: {type: string, maxLength: 1000, description: 编辑时为正面，复测时为答案}
+                action: {enum: [edit, pause, resume, anki, return, known, hint, forgot, learn, answer, check]}
+                value: {type: string, maxLength: 1000, description: 编辑时为正面，复测时为答案，check 为到期课程卡的 AI 核对}
                 back: {type: string, maxLength: 1000}
       responses:
         '200':
@@ -299,7 +359,10 @@ paths:
   /cards/export:
     get:
       operationId: exportMemory
-      summary: 只读导出本人全部卡片，客户端保存为无表头 UTF-8 TSV
+      summary: 导出本人的无表头 UTF-8 TSV
+      parameters:
+      - {in: query, name: goal_id, schema: {type: string}}
+      - {in: query, name: include_legacy, schema: {type: boolean, default: false}, description: 英语目标同时导出未归属的历史卡}
       responses:
         '200':
           description: ID、Front、Back、Source、Tags
@@ -374,6 +437,75 @@ paths:
         '401': {$ref: '#/components/responses/E401'}
         '409': {$ref: '#/components/responses/E409'}
         '422': {$ref: '#/components/responses/E422'}
+  /word-reviews:
+    post:
+      operationId: reviewWord
+      summary: 按目标提交当前单词的主动回忆结果
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [goal_id, word, rating, version]
+              properties:
+                goal_id: {type: string}
+                word: {type: string}
+                version: {type: integer, minimum: 0}
+                rating: {enum: [again, good]}
+      responses:
+        '200':
+          description: 复习时间已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [due_at, version]
+                properties:
+                  due_at: {type: string, format: date-time}
+                  version: {type: integer}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /courses/turns:
+    post:
+      operationId: courseTurn
+      summary: 按目标提交一轮对话，成功后重新读取 study
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, version, action]
+              properties:
+                id: {type: string, pattern: '^[a-zA-Z0-9-]{1,64}$', description: 首轮生成 UUID 或复用本人的英语目标 ID}
+                version: {type: integer, minimum: 0}
+                sources: {type: array, maxItems: 5, items: {$ref: '#/components/schemas/SourceRef'}, description: 明确选择的本人资料和版本，空数组取消引用}
+                action: {enum: [start, draft, plan, answer, ask, summary, notes, hint, edit, confirm, revisit]}
+                value: {type: string, maxLength: 2500, description: 支持自然语言描述，plan 表示直接生成地图，编辑任务限 500 字，确认地图用 practice 或 recall}
+                index: {type: integer, minimum: 0, maximum: 6, description: 编辑或补学的模块下标}
+      responses:
+        '200':
+          description: 成功提交一次，重复请求键重放原回执
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version]
+                properties:
+                  id: {type: string}
+                  version: {type: integer}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+        '503': {description: 模型不可用或输出无效，保持上一轮进度}
   /advisor/turns:
     post:
       operationId: advanceAdvisor
@@ -452,6 +584,43 @@ paths:
                 type: object
                 required: [session_id, latest_attempt_id, reviewing, mistakes, advisor, english, campus, memory, week]
                 properties:
+                  profile: {$ref: '#/components/schemas/LearnerProfile'}
+                  activity:
+                    allOf:
+                    - {$ref: '#/components/schemas/HistoryPage'}
+                    - type: object
+                      properties:
+                        days: {type: integer}
+                        streak: {type: integer}
+                        events: {type: integer}
+                        week:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              day: {type: string, format: date}
+                              count: {type: integer}
+                  word_decks:
+                    type: object
+                    description: 本人目标 ID 对应的单词队列，优先到期词，每日最多五个新词
+                    additionalProperties:
+                      type: object
+                      properties:
+                        topic: {type: string}
+                        due: {type: integer}
+                        fresh: {type: integer}
+                        learned: {type: integer}
+                        next_at: {type: [string, 'null'], format: date-time}
+                        card:
+                          type: [object, 'null']
+                          properties:
+                            word: {type: string}
+                            meaning: {type: string}
+                            origin: {type: string}
+                            topic: {type: string}
+                            version: {type: integer}
+                  streak: {type: integer, minimum: 0, description: 截至今日连续有学习活动的天数（UTC+8）}
+                  courses: {type: array, items: {$ref: '#/components/schemas/Course'}}
                   week: {$ref: '#/components/schemas/Week'}
                   memory: {type: array, items: {$ref: '#/components/schemas/Memory'}}
                   campus: {$ref: '#/components/schemas/Campus'}
@@ -871,6 +1040,27 @@ components:
       example: send-A2
       description: 同一用户的一次业务写操作一个键，原样重放仅用于重试。
   schemas:
+    LearnerProfile:
+      type: object
+      additionalProperties: false
+      required: [nickname]
+      properties:
+        nickname: {type: [string, 'null'], minLength: 1, maxLength: 24}
+        avatar: {type: [string, 'null'], maxLength: 131072, description: Base64 编码的正方形 JPEG，边长至多 384 像素，传 null 恢复默认}
+    HistoryPage:
+      type: object
+      required: [items, more]
+      properties:
+        more: {type: boolean}
+        items:
+          type: array
+          items:
+            type: object
+            required: [at, title, label]
+            properties:
+              at: {type: string, format: date-time}
+              title: {type: string}
+              label: {type: string}
     Week:
       type: object
       required: [status]
@@ -971,12 +1161,79 @@ components:
         similarity: {type: number}
         lexical: {type: integer}
         score: {type: number}
+    Course:
+      type: object
+      required: [id, version, profile, stage, modules, index, messages, hints, prompt, track, errors]
+      properties:
+        id: {type: string}
+        version: {type: integer}
+        profile: {type: object, required: [goal], properties: {goal: {type: string}}}
+        sources:
+          type: array
+          maxItems: 5
+          description: 规划时由学习者选定且已就绪的本人资料版本
+          items:
+            type: object
+            required: [id, version, name]
+            properties:
+              id: {type: string}
+              version: {type: integer}
+              name: {type: string}
+        word_groups: {type: array, items: {type: array, items: {type: string}}}
+        blueprint:
+          type: object
+          description: 新规划的六项要素，时间安排分为总体安排、阶段节点和每日任务
+          required: [outcome, scope, schedule, milestones, daily, methods, resources, prerequisites]
+          properties:
+            outcome: {type: string}
+            scope: {type: string}
+            schedule: {type: string}
+            milestones: {type: string}
+            daily: {type: string}
+            methods: {type: string}
+            resources: {type: string}
+            prerequisites: {type: string}
+        references:
+          type: array
+          maxItems: 10
+          description: 实际引用的片段位置，经原文接口按版本查看
+          items:
+            type: object
+            required: [ref, source_id, version, name, position, page, paragraph, chapter]
+            properties:
+              ref: {type: integer, minimum: 1}
+              source_id: {type: string}
+              version: {type: integer}
+              name: {type: string}
+              position: {type: integer}
+              page: {type: [integer, 'null']}
+              paragraph: {type: integer}
+              chapter: {type: string}
+        stage: {enum: [goal, interview, clarify, level, time, limits, baseline, map, coach, retell, exam, repair, case, defend, final, done]}
+        modules: {type: array, maxItems: 7, items: {$ref: '#/components/schemas/Module'}}
+        index: {type: integer, minimum: 0, maximum: 7}
+        track: {enum: ['', practice, recall]}
+        prompt: {type: string}
+        hints: {type: integer, maximum: 2}
+        errors: {type: array, items: {type: object}}
+        messages:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [input, reply, action]
+            properties:
+              input: {type: string}
+              reply: {type: string}
+              action: {type: string}
     Memory:
       type: object
       required: [id, version, front, back, source, evidence, due, due_at, mode, phase, level, misses, quiz, result]
       properties:
         id: {type: string}
         version: {type: integer}
+        goal_id: {type: [string, 'null']}
+        module: {type: [integer, 'null']}
         front: {type: string}
         back: {type: string}
         source: {type: string}

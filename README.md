@@ -1,30 +1,8 @@
-# Mastery 0.15.0
+# 学有所成 0.19.0
 
-[P15 HTTPS cloud setup and Android build instructions](deploy/P15.md)
+Kotlin 与 Jetpack Compose 客户端，FastAPI、LangGraph、PostgreSQL 和 pgvector 后端。支持目标规划、私人资料检索、逐轮引导、测验与复习、思维导图、单词闪卡和个人中心。
 
-The local trial commands below use the earlier USB workflow.
-
-# Mastery Android learning assistant
-
-P14 source release for local trials. Includes Android, FastAPI, PostgreSQL with pgvector, and the week-one assessment workflow.
-
-## Local setup on Windows
-
-Use Python 3.11, Android SDK 37, a compatible JDK and Docker Desktop with Linux containers. Run from the repository root in PowerShell.
-
-```powershell
-uv venv backend/.venv --python 3.11
-uv pip install --python backend/.venv/Scripts/python.exe -r backend/requirements.txt
-.\deploy\init.ps1
-backend/.venv/Scripts/python.exe backend/fetch_encoder.py
-backend/.venv/Scripts/python.exe backend/setup_tutor.py
-.\deploy\week.ps1 build
-.\deploy\week.ps1 start
-android/gradlew.bat -p android -Ppilot -PweekPilot assembleRelease
-adb reverse tcp:8014 tcp:18014
-adb install -r android/app/build/outputs/apk/release/app-release.apk
-```
-
-Keep .env and signing files private. See .env.example for optional DeepSeek advisor settings. DeepTutor uses a separate local process started by backend/start_tutor.ps1. The mobile trial uses USB forwarding. Internet deployment requires additional work.
-
-Run backend/.venv/Scripts/python.exe backend/verify_week.py for a synthetic cohort test. Use deploy/week.ps1 report for a private local export. Original documents, sample materials and evaluation screenshots are excluded. Tests requiring those fixtures need a local copy.
+- [公网部署与 Android 构建](deploy/P19.md)
+- [接口契约](docs/openapi.yaml)
+- USB 本地试用使用 deploy/studio.ps1 与 Gradle 的 -Ppilot -Pstudio 参数。公网试用使用匹配服务器证书的云端 APK。
+- 运行前请在受限目录准备凭据、模型和签名。真实用户数据、私有资料、API 密钥和 APK 不随公共源码发布。

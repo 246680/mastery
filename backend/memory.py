@@ -22,6 +22,7 @@ class Command(BaseModel):
         "resume",
         "anki",
         "return",
+        "check",
         "known",
         "hint",
         "forgot",
@@ -135,8 +136,11 @@ def fixed(db, owner, card, item, aid, result, due):
 
 def cards(db, owner, now):
     rows = db.execute(
-        """SELECT m.*,ARRAY(SELECT origin||' · '||answer FROM memory_evidence WHERE card_id=m.id ORDER BY origin) AS evidence
-    FROM memory m WHERE owner=%s AND mode<>'retired' ORDER BY due_at,id""",
+        """SELECT m.*, coalesce(cc.goal_id,s.goal_id) AS goal_id,cc.module,ARRAY(SELECT origin||' · '||answer FROM memory_evidence WHERE card_id=m.id ORDER BY origin) AS evidence
+    FROM memory m LEFT JOIN course_card cc ON cc.card=m.id
+    LEFT JOIN quiz_attempt qa ON qa.memory_id=m.id LEFT JOIN quiz_draft qd ON qd.id=qa.draft
+    LEFT JOIN quiz_job j ON j.id=qd.job LEFT JOIN source s ON s.id=j.source_id
+    WHERE m.owner=%s AND m.mode<>'retired' ORDER BY due_at,id""",
         (owner,),
     ).fetchall()
     for c in rows:
@@ -161,7 +165,39 @@ def export(rows):
 
 def advance(c, cmd, now):
     a = cmd.action
-    if a == "edit":
+    if a == "check":
+        from courses import Unavailable, generate
+
+        if (
+            not c["topic"].startswith("course:")
+            or not cmd.value.strip()
+            or c["phase"] == "learn"
+        ):
+            raise ValueError
+        if c["mode"] != "app" or c["due_at"] > now:
+            raise TimeoutError
+        verdict = generate(
+            '只核对本次主动回忆与卡片参考答案的含义。接受等义表达，缺关键点则判错。只返回 {"correct":true,"feedback":"一句核对理由"}。',
+            {"question": c["front"], "reference": c["back"], "submission": cmd.value},
+        )
+        if (
+            type(verdict.get("correct")) != bool
+            or not isinstance(verdict.get("feedback"), str)
+            or not verdict["feedback"].strip()
+        ):
+            raise Unavailable
+        ok = verdict["correct"]
+        testing = c["phase"] != "recall"
+        c["phase"] = "recall"
+        advance(c, cmd.model_copy(update={"action": "known" if ok else "forgot"}), now)
+        if testing and not ok:
+            c.update(phase="learn", due_at=now)
+        c["result"] = (
+            ("AI 核对通过" if ok else "AI 核对未通过")
+            + " · "
+            + verdict["feedback"][:200]
+        )
+    elif a == "edit":
         if not cmd.value.strip() or not cmd.back.strip():
             raise ValueError
         c.update(front=cmd.value.strip(), back=cmd.back.strip())

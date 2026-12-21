@@ -1,0 +1,19 @@
+# Keep the P16 workstation trial separate from the hosted trial.
+services:
+  proxy:
+    ports: !override
+      - "127.0.0.1:18016:8080"
+    volumes: !override
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+  api:
+    volumes:
+      - ./backend/.dicts:/srv/backend/.dicts:ro
+    environment:
+      MASTERY_INVITE: ""
+      MASTERY_MODELS: '${MASTERY_MODELS:-[]}'
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      MASTERY_SHARED_ENCODER: "1"
+  worker:
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      MASTERY_SHARED_ENCODER: "1"

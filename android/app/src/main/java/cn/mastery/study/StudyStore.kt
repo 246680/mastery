@@ -46,7 +46,7 @@ internal fun request(
     val connection = URL("${endpoint(host)}/api/v1/$path").openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = if (BuildConfig.CLOUD_HOST.isEmpty()) 3000 else 12000
-        connection.readTimeout = if (path.startsWith("sources")) 45000 else 5000
+        connection.readTimeout = if (path in listOf("courses/turns","reviews")) 165000 else if (path.startsWith("sources")) 45000 else 5000
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (invite.isNotEmpty()) connection.setRequestProperty("X-Invite", invite)
@@ -78,9 +78,12 @@ fun JSONObject.textOrNull(key: String): String? = if (isNull(key)) null else get
 data class Account(val host: String, val name: String, val id: String, val token: String)
 
 class StudyStore(context: Context) {
-    fun exportCards(user: Account) = request(user.host, "cards/export", user.token).getString("tsv")
-    private val prefs = context.getSharedPreferences("auth", Context.MODE_PRIVATE)
-    private val database = Room.databaseBuilder(context, StudyDatabase::class.java, "lessons.db").build()
+    fun exportCards(user: Account, goal:String, legacy:Boolean) = request(user.host, "cards/export?goal_id=$goal&include_legacy=$legacy", user.token).getString("tsv")
+    // In-place upgrades from the USB trial must not replay its pending commands to the cloud.
+    private val storage = if (BuildConfig.CLOUD_HOST.isNotEmpty() && BuildConfig.APPLICATION_ID.endsWith(".studio"))
+        "cloud-" + BuildConfig.CLOUD_HOST.replace(':', '-') + "-" else ""
+    private val prefs = context.getSharedPreferences(storage + "auth", Context.MODE_PRIVATE)
+    private val database = Room.databaseBuilder(context, StudyDatabase::class.java, storage + "lessons.db").build()
     private val dao get() = database.studies()
 
     fun account(): Account? {
@@ -131,18 +134,19 @@ class StudyStore(context: Context) {
                 dao.put(local.copy(pending = null))
                 throw error
             } catch (error: ApiError) {
-                if (error.status in listOf(404, 409, 422)) dao.put(local.copy(pending = null))
+                if (error.status in listOf(404, 409, 422) || (command.getString("path") in listOf("courses/turns","reviews") && error.status==503)) dao.put(local.copy(pending = null))
                 throw error
             }
         }
 
-        val study = get("study")
+        var study = get("study")
         val sid = study.textOrNull("session_id") ?: run {
             // Stable keys allow a failed first login to resume setup.
             val goal = send("goals", JSONObject().put("title", "用英语写改期通知")
                 .put("daily_minutes", 20), "starter-goal-v1")
             val session = send("sessions", JSONObject().put("goal_id", goal.getString("goal_id"))
                 .put("mode", "practice"), "starter-session-v1")
+            study = get("study")
             session.getString("session_id")
         }
         val session = get("sessions/$sid")

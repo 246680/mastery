@@ -94,14 +94,6 @@ fun Advisor(state: JSONObject, enabled: Boolean, send: (JSONObject) -> Unit) {
                 Text("重排时间")
             }
         }
-        if (draft.isEmpty()) {
-            Row {
-                for (role in listOf("导师","考官","案例")) {
-                    TextButton({ send(turn("role", role)) }, enabled = enabled) { Text(role) }
-                }
-            }
-            state.textOrNull("question")?.let { Text(state.getString("role") + " · " + it) }
-        }
         modules.forEachIndexed { i, module ->
             ModulePanel(i, module, enabled, i < done, draft.isEmpty() && i == done, send)
         }

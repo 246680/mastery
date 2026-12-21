@@ -1,5 +1,8 @@
 package cn.mastery.study
 
+import android.app.Activity
+import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -11,6 +14,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.*
@@ -19,13 +23,46 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
-private val formats = arrayOf("application/pdf", "text/plain",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+private const val supported = "PDF、DOCX、PPT、PPTX、XLSX、TXT、MD、CSV"
+private val extensions = setOf("pdf", "docx", "ppt", "pptx", "xlsx", "txt", "md", "csv")
+
+// Some file managers label Office documents as generic binary files.
+// Keep the picker unfiltered and validate the selected filename before reading bytes.
+private fun documentIntent() = Intent(Intent.ACTION_OPEN_DOCUMENT)
+    .addCategory(Intent.CATEGORY_OPENABLE)
+    .setType("*/*")
+
+private fun documentName(resolver: ContentResolver, uri: Uri): String {
+    val display = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: throw IllegalArgumentException()
+    var name = display.trim()
+    if ('.' !in name) {
+        val mime = resolver.getType(uri)?.lowercase()?.substringBefore(';')
+        val suffix = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        if (suffix != null && suffix in extensions) name += ".$suffix"
+    }
+    require(name.length in 1..220 && name.substringBeforeLast('.').isNotBlank())
+    require(name.substringAfterLast('.', "").lowercase() in extensions) {
+        "暂不支持此文件类型。可导入 $supported。"
+    }
+    return name
+}
+
 private val states = mapOf("queued" to "排队中", "parsing" to "解析中", "indexing" to "建立索引中",
     "ready" to "可用", "failed" to "失败")
 
 private fun JSONObject.ref() = JSONObject().put("id", getString("id")).put("version", getInt("version"))
-private fun JSONObject.locator() = if (isNull("page")) "第 ${getInt("paragraph")} 段" else "第 ${getInt("page")} 页"
+private fun JSONObject.locator(): String {
+    if (isNull("page")) return "第 ${getInt("paragraph")} 段"
+    val unit = when (optString("name").substringAfterLast('.').lowercase()) {
+        "ppt", "pptx" -> "张幻灯片"
+        "xlsx" -> "个工作表"
+        else -> "页"
+    }
+    return "第 ${getInt("page")} $unit"
+}
 
 @Composable
 fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
@@ -60,7 +97,8 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
                 result = null
                 original = null
                 error = when (e) {
-                    is IllegalArgumentException -> "请选择 10 MB 以内的非空 PDF、DOCX 或 TXT。"
+                    is IllegalArgumentException -> e.message?.takeIf { it.startsWith("暂不支持") }
+                        ?: "请选择 10 MB 以内的非空文件，文件名不超过 220 个字符。"
                     is ApiError -> when (e.status) {
                         401 -> "登录已过期，请重新登录。"
                         429 -> "已达 24 小时命题额度，请先练习库存题。"
@@ -72,7 +110,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
         }
     }
     suspend fun refresh() {
-        val next = withContext(Dispatchers.IO) { fetch("sources").getJSONArray("items").rows() }
+        val next = withContext(Dispatchers.IO) { fetch("sources").getJSONArray("items").rows().filter { it.optString("goal_id")==goal } }
         val available = next.map { it.ref().toString() }.toSet()
         if (!available.containsAll(selection)) {
             result = null
@@ -87,10 +125,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
                 val body = (source?.ref() ?: JSONObject()).put("action", action).put("goal_id", goal)
                 if (uri != null) {
                     val resolver = context.contentResolver
-                    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0) else null
-                    } ?: throw IllegalArgumentException()
-                    require(name.substringAfterLast('.').lowercase() in listOf("pdf","txt","docx"))
+                    val name = documentName(resolver, uri)
                     val out = ByteArrayOutputStream()
                     requireNotNull(resolver.openInputStream(uri)).use { input ->
                         val buf = ByteArray(16384)
@@ -113,7 +148,8 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
             refresh()
         }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { answer ->
+        val uri = answer.data?.data?.takeIf { answer.resultCode == Activity.RESULT_OK }
         if (uri != null) change(if (replacing == null) "upload" else "replace", replacing, uri)
         replacing = null
     }
@@ -158,7 +194,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
             }) { Text("提交命题") } },
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
     }
-    Text("仅本人可见 · PDF、DOCX、UTF-8 TXT · 每份最多 10 MB", color = Muted)
+    Text("仅本人可见 · 每份最多 10 MB\n$supported\n文本文件请用 UTF-8，图片课件需先转文字。", color = Muted)
     if (!idle) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(progress) }
     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     val page = original
@@ -176,7 +212,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
         return
     }
     Row {
-        Button({ replacing = null; picker.launch(formats) }, enabled = idle) { Text("导入资料") }
+        Button({ replacing = null; picker.launch(documentIntent()) }, enabled = idle) { Text("导入资料") }
         TextButton({ runTask("刷新中") { refresh() } }, enabled = idle) { Text("刷新列表") }
     }
     if (files.isEmpty() && idle) Text("从文件中选择一份讲义，建好索引后即可提问。")
@@ -193,9 +229,11 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
             }
             if (state == "failed") Text(source.getString("error"))
             Row {
-                if (state == "ready") TextButton({ openMap(source) }, enabled = idle) { Text("思维导图 · " + source.getString("name")) }
+                if (state == "ready") TextButton({ openMap(source) }, enabled = idle, modifier = Modifier.weight(1f)) {
+                    Text("思维导图 · " + source.getString("name"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (state == "failed") TextButton({ change("retry", source) }, enabled = idle) { Text("重试解析") }
-                TextButton({ replacing = source; picker.launch(formats) }, enabled = idle) { Text("替换") }
+                TextButton({ replacing = source; picker.launch(documentIntent()) }, enabled = idle) { Text("替换") }
                 TextButton({ deleting = source }, enabled = idle) { Text("删除") }
             }
         }
