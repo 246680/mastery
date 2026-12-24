@@ -78,6 +78,10 @@ internal fun BlueprintView(user:Account, course: JSONObject) {
                     Text(label,color=Pine,fontWeight=FontWeight.Bold)
                     Text(plan.getString(key),lineHeight=22.sp,fontSize=15.sp)
                 }
+                course.optJSONArray("suggestions")?.let { items ->
+                    if(items.length()>0) Text("AI 建议 · 未纳入验收条件",color=Pine,fontWeight=FontWeight.Bold)
+                    repeat(items.length()) { Text(items.getString(it)) }
+                }
                 val refs=course.optJSONArray("references")?.rows().orEmpty()
                 if(refs.isNotEmpty())Text("规划依据",fontWeight=FontWeight.Bold)
                 refs.distinctBy { r ->

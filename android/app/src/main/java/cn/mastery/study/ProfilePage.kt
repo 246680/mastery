@@ -92,7 +92,7 @@ internal fun ProfilePage(
     BackHandler(history || saving) { if (!saving) history = false }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton({ if(history) history=false else back() },enabled=!busy && !saving) {
+            IconButton({ if(history) history=false else back() },enabled=!saving) {
                 Glyph(R.drawable.ui_arrow_left,label="返回")
             }
             Text(if(history) "学习记录" else "个人中心", Modifier.weight(1f),
@@ -257,6 +257,8 @@ private fun ProfileDialog(mode:Editor, nickname:String?, avatar:String?, serverE
             }
         }
     }
+    var overflow by remember { mutableStateOf(emptySet<String>()) }
+    fun limit(field:String): (Boolean)->Unit = { overflow=if(it) overflow+field else overflow-field }
     val enabled=!reading && !busy
     val title=when(mode) {
         Editor.Identity -> "编辑资料"
@@ -274,13 +276,14 @@ private fun ProfileDialog(mode:Editor, nickname:String?, avatar:String?, serverE
                             if(image!=null) TextButton({image=null},enabled=enabled) { Text("恢复默认") }
                         }
                         if(reading) LinearProgressIndicator()
-                        AuthField("昵称","未填写时显示用户名",name,enabled){name=it}
+                        AuthField("昵称","未填写时显示用户名",name,enabled){name=it;error=nicknameError(it)}
                         Text("昵称最多 24 个字符。修改后仍用原用户名登录。",color=Muted,fontSize=13.sp)
                     }
                     Editor.Password -> {
-                        AuthField("当前密码","输入当前密码",current,enabled,true){current=it}
-                        AuthField("新密码","请设置 8 至 256 位密码",password,enabled,true){password=it}
-                        AuthField("确认新密码","再次输入新密码",confirmation,enabled,true){confirmation=it}
+                        AuthField("当前密码","输入当前密码",current,enabled,true,overflow=limit("current")){current=it;error=""}
+                        AuthField("新密码","请设置 8 至 256 位密码",password,enabled,true,overflow=limit("new")){password=it;error=""}
+                        Text(PASSWORD_RULE,color=Muted,fontSize=13.sp)
+                        AuthField("确认新密码","再次输入新密码",confirmation,enabled,true,overflow=limit("verify")){confirmation=it;error=""}
                         Text("修改后本机保持登录，其他设备需重新登录。",fontSize=13.sp,color=Muted)
                     }
                     Editor.Logout -> Text("学习记录会保留，重新登录即可继续。")
@@ -294,7 +297,7 @@ private fun ProfileDialog(mode:Editor, nickname:String?, avatar:String?, serverE
             when(mode) {
                 Editor.Logout -> save(JSONObject())
                 Editor.Identity -> {
-                    if(name.trim().codePointCount(0,name.trim().length)>24) error="昵称最多 24 个字符"
+                    if(nicknameError(name).isNotBlank()) error="昵称最多 24 个字符"
                     else {
                         val body=JSONObject().put("nickname",name.trim().ifEmpty { JSONObject.NULL })
                         if(image!=avatar) body.put("avatar",image ?: JSONObject.NULL)
@@ -303,11 +306,11 @@ private fun ProfileDialog(mode:Editor, nickname:String?, avatar:String?, serverE
                 }
                 Editor.Password -> when {
                     current.isEmpty() -> error="请填写当前密码"
-                    password.isBlank() || password.codePointCount(0,password.length) !in 8..256 -> error="新密码需为 8 至 256 位"
+                    passwordError(password).isNotEmpty() -> error=PASSWORD_RULE
                     current==password -> error="新密码不能与当前密码相同"
                     password!=confirmation -> error="两次输入的新密码不一致"
                     else -> save(JSONObject().put("current",current).put("new",password))
                 }
             }
-        },enabled=enabled) {Text(if(mode==Editor.Logout)"确认退出" else "保存")}})
+        },enabled=enabled && overflow.isEmpty() && (mode!=Editor.Identity || nicknameError(name).isEmpty())) {Text(if(mode==Editor.Logout)"确认退出" else "保存")}})
 }

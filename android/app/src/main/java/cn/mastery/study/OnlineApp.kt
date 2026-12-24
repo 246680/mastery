@@ -44,17 +44,25 @@ fun OnlineApp(store: StudyStore, demo: () -> Unit) {
 @Composable
 private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () -> Unit,
                   changeHost: (String) -> Unit, authenticated: (Account) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var invite by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var register by remember { mutableStateOf(false) }
+    var name by remember(register) { mutableStateOf("") }
+    var invite by remember(register) { mutableStateOf("") }
+    var password by remember(register) { mutableStateOf("") }
+    var confirmation by remember(register) { mutableStateOf("") }
+    var submitted by remember(register) { mutableStateOf(false) }
+    var tooLong by remember(register) { mutableStateOf(emptySet<String>()) }
+    fun limit(field:String): (Boolean)->Unit = { tooLong=if(it) tooLong+field else tooLong-field }
+    val needsInvite = register && BuildConfig.CLOUD_HOST.isNotEmpty()
+    val invalidPassword = if(register) passwordError(password) else if(password.characters()<8) "请输入至少 8 位密码" else ""
+    val mismatch = register && confirmation!=password
     var busy by remember { mutableStateOf(false) }
+    var wait by remember { mutableIntStateOf(0) }
+    LaunchedEffect(wait) { if(wait>0){delay(1000);wait--} }
     var message by remember { mutableStateOf(if (expired) "登录已过期，请重新登录以继续同步。" else "") }
     val scope = rememberCoroutineScope()
     fun enter(register: Boolean) {
-        if (name.isBlank() || password.length < 8) {
-            message = "请填写用户名和至少 8 位密码。"
-            return
-        }
+        submitted=true
+        if (busy || name.isBlank() || invalidPassword.isNotEmpty() || mismatch || (needsInvite && invite.isBlank()) || tooLong.isNotEmpty()) return
         busy = true
         scope.launch {
             try {
@@ -64,6 +72,8 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
                     403 -> "请核对注册邀请码。"
                     409 -> "该用户名已注册，请直接登录。"
                     401 -> "用户名或密码有误。"
+                    429 -> { wait=e.retryAfter.takeIf{it>0} ?: 60; "操作过于频繁，请稍后重试。" }
+                    422 -> if(e.code=="PASSWORD_POLICY") PASSWORD_RULE else "请检查用户名、密码和邀请码。"
                     else -> "登录失败，请检查服务和输入。"
                 }
             } catch (e: java.io.IOException) {
@@ -73,7 +83,6 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
             }
         }
     }
-    var register by remember { mutableStateOf(false) }
     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.height(44.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -94,11 +103,25 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
             }
         }
         Spacer(Modifier.height(1.dp))
-        AuthField("用户名",if(register)"设置用户名" else "输入用户名",name,!busy){name=it}
-        AuthField("密码",if(register)"设置密码（至少 8 位）" else "输入密码",password,!busy,true){password=it}
-        if(register && BuildConfig.CLOUD_HOST.isNotEmpty()) AuthField("注册邀请码","输入邀请码",invite,!busy){invite=it}
+        key(register) {
+            AuthField("用户名",if(register)"设置用户名" else "输入用户名",name,!busy,limit=NAME_LIMIT,overflow=limit("name")){name=it;message=""}
+            if(submitted && name.isBlank()) Text("请输入用户名",color=MaterialTheme.colorScheme.error)
+            AuthField("密码",if(register)"设置密码" else "输入密码",password,!busy,true,overflow=limit("password")){password=it;message=""}
+            if(register) Text(PASSWORD_RULE,color=Muted,fontSize=13.sp)
+            if(submitted && invalidPassword.isNotBlank())
+                Text(if(register)"密码不符合长度或空白字符要求" else invalidPassword,color=MaterialTheme.colorScheme.error)
+            if(register) {
+                AuthField("确认密码","再次输入密码",confirmation,!busy,true,overflow=limit("confirm")){confirmation=it;message=""}
+                if(submitted && mismatch) Text("两次输入的密码不一致",color=MaterialTheme.colorScheme.error)
+            }
+            if(needsInvite) {
+                AuthField("注册邀请码（必填）","输入邀请码",invite,!busy,limit=INVITE_LIMIT,overflow=limit("invite")){invite=it;message=""}
+                if(submitted && invite.isBlank()) Text("请输入注册邀请码",color=MaterialTheme.colorScheme.error)
+            }
+        }
+        if(wait>0) Text("请在 $wait 秒后重试",color=Muted)
         if(message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.error)
-        Button({enter(register)},enabled=!busy,shape=Tile,modifier=Modifier.fillMaxWidth().height(52.dp)){
+        Button({enter(register)},enabled=!busy && wait==0 && tooLong.isEmpty(),shape=Tile,modifier=Modifier.fillMaxWidth().height(52.dp)){
             Text(if(busy)"请稍候…" else if(register)"注册" else "登录",fontWeight=FontWeight.Bold,fontSize=16.sp)
         }
         if (BuildConfig.DEBUG) {
@@ -110,7 +133,7 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
     }
 }
 
-internal enum class Screen { Goals, Profile, Course, Words, Chat, Plan, Home, Question, Result, Cards, Advisor, English, Campus, Memory, Library, Quiz, Maps, Week }
+internal enum class Screen { Tasks, Conversation, Goals, Profile, Course, Words, Chat, Plan, Home, Question, Result, Cards, Advisor, English, Campus, Memory, Library, Quiz, Maps, Week }
 
 @Composable
 private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Unit) {
@@ -120,6 +143,11 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     var profileParent by remember { mutableStateOf(Screen.Goals) }
     var selectedGoal by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var listParent by remember { mutableStateOf(Screen.Goals) }
+    var toolGoal by remember { mutableStateOf("") }
+    var navigation by remember { mutableIntStateOf(0) }
+    val saved=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var managing by remember { mutableStateOf<JSONObject?>(null) }
     var toolParent by remember { mutableStateOf(Screen.Course) }
     var busy by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
@@ -128,6 +156,9 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     val scope = rememberCoroutineScope()
     fun sync(path: String? = null, body: JSONObject? = null, target: Screen = screen) {
         if (busy) return
+        val origin=screen
+        val goalAtStart=selectedGoal
+        val routeVersion=navigation
         busy = true
         scope.launch {
             try {
@@ -137,7 +168,8 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 data = updated
                 online = true
                 notice = ""
-                screen = if (target == Screen.Question && !updated.has("question")) Screen.Home else target
+                if(path!=null && origin==screen && goalAtStart==selectedGoal && navigation==routeVersion)
+                    screen = if (target == Screen.Question && !updated.has("question")) Screen.Home else target
             } catch (e: TurnError) {
                 notice = e.message ?: "请刷新后重试"
             } catch (e: ApiError) {
@@ -163,49 +195,111 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     LaunchedEffect(user, online, screen) {
         while (true) {
             delay(if (online) 30000 else 8000)
-            if (!online || screen in listOf(Screen.Home, Screen.Goals, Screen.Course, Screen.Words)) sync()
+            if (!online || screen in listOf(Screen.Home, Screen.Goals, Screen.Tasks, Screen.Course, Screen.Words)) sync()
         }
     }
     val englishId = data.optJSONObject("session")?.optString("goal_id").orEmpty()
     val isEnglish = selectedGoal == englishId
-    val courses = data.optJSONArray("courses")?.rows().orEmpty()
-    val course = courses.find { it.optString("id")==selectedGoal }
-    val canChat = data.has("courses")
+    val courses = data.optJSONArray("courses")?.rows().orEmpty().filter {
+        it.optString("id")!=englishId && it.optBoolean("confirmed",it.optString("stage") in
+            listOf("coach","retell","exam","case","defend","final","repair","done"))
+    }
+    val plans=data.optJSONArray("drafts")?.rows().orEmpty()
+    val hidden=data.optJSONArray("shelved")?.rows().orEmpty()
+    val course = (courses+plans).find { it.optString("id")==selectedGoal }
+    LaunchedEffect(screen,selectedGoal,course==null) {
+        if(screen==Screen.Course && course==null && !isEnglish) {
+            notice="任务已移出当前列表，请检查归档和回收站。"
+            screen=Screen.Tasks
+        }
+    }
+    val canChat = data.has("drafts")
     val deck=data.optJSONObject("word_decks")?.optJSONObject(selectedGoal)
+    fun openGoal(id:String?, parent:Screen=screen) {
+        navigation++
+        listParent=if(parent==Screen.Tasks) Screen.Tasks else Screen.Goals
+        selectedGoal=id ?: java.util.UUID.randomUUID().toString()
+        screen=if(id==null || plans.any{it.optString("id")==id}) Screen.Chat else Screen.Course
+        if(id!=null && !busy) sync()
+    }
     fun up() {
+        navigation++
         screen = when(screen) {
             Screen.Profile -> profileParent
-            Screen.Course, Screen.Goals -> Screen.Goals
-            Screen.Chat, Screen.Plan -> if (course==null && !isEnglish) Screen.Goals else Screen.Course
+            Screen.Tasks, Screen.Goals -> Screen.Goals
+            Screen.Course -> listParent
+            Screen.Conversation, Screen.Chat, Screen.Plan -> if (courses.any{it.optString("id")==selectedGoal} || isEnglish) Screen.Course else listParent
             Screen.Home -> Screen.Course
             Screen.Question, Screen.Result, Screen.Cards, Screen.Advisor, Screen.Campus, Screen.Week, Screen.English -> Screen.Home
-            else -> toolParent
+            else -> if(toolGoal!=selectedGoal || (course==null && !isEnglish)) {
+                notice="原会话已失效，请从任务列表重新打开。"
+                Screen.Tasks
+            } else toolParent
         }
     }
     fun tool(next:Screen) {
         if (busy) return
-        toolParent=screen
+        toolGoal=selectedGoal
+        toolParent=if(screen in listOf(Screen.Chat,Screen.Plan,Screen.Conversation)) Screen.Conversation else screen
         mapSource=null
         screen=next
     }
-    BackHandler(screen != Screen.Goals) { if (!busy) up() }
+    BackHandler(screen != Screen.Goals) { up() }
     val drafts=remember(selectedGoal){mutableStateMapOf<String,String>()}
     var chosen by remember(selectedGoal) { mutableStateOf<List<JSONObject>?>(null) }
     val selected=chosen ?: course?.optJSONArray("sources")?.rows().orEmpty()
+    var duplicate by remember(selectedGoal) { mutableStateOf<Pair<JSONObject,JSONObject>?>(null) }
+    fun sendTurn(body:JSONObject) {
+        val action=body.getString("action")
+        if(action=="draft") {toolParent=Screen.Conversation;toolGoal=selectedGoal}
+        sync("courses/turns",body,if(action=="draft") Screen.Library else Screen.Chat)
+    }
+    fun organize(row:JSONObject,action:String,target:String) {
+        sync("courses/organize",JSONObject().put("id",row.getString("id")).put("version",row.getInt("version"))
+            .put("action",action).put("target",target),Screen.Tasks)
+    }
+    managing?.let { row ->
+        ManageTask(row,courses,hidden.any{it.optString("merged_into")==row.optString("id")},{managing=null}) { action,target ->
+            managing=null
+            organize(row,action,target)
+        }
+    }
+    duplicate?.let { (existing,body) ->
+        AlertDialog(onDismissRequest={duplicate=null},title={Text("已有相似任务")},text={
+            Column {
+                Text(existing.title())
+                TextButton({duplicate=null;openGoal(existing.getString("id"),Screen.Tasks)}){Text("继续已有任务")}
+                if(course!=null) TextButton({duplicate=null;managing=course}){Text("合并任务")}
+                else if(existing.optBoolean("confirmed")) {
+                    Text("合并会把本次规划作为可恢复的草稿，保留在已有任务下。",color=Muted)
+                    TextButton({
+                        duplicate=null
+                        sync("courses/turns",body.put("merge_into",existing.getString("id")),Screen.Tasks)
+                    },enabled=online && !busy){Text("合并任务")}
+                }
+            }
+        },confirmButton={TextButton({duplicate=null;sendTurn(body)},enabled=online && !busy){Text("仍要新建")}},
+            dismissButton={TextButton({duplicate=null}){Text("取消")}})
+    }
     fun turn(action:String,value:String,index:Int) {
         val body=JSONObject().put("id",selectedGoal).put("action",action)
             .put("version",course?.optInt("version")?:0).put("value",value).put("index",index)
         if(action in listOf("start","plan","answer","ask")) body.put("sources",org.json.JSONArray(selected.map {
             JSONObject().put("id",it.getString("id")).put("version",it.getInt("version"))
         }))
-        if(action=="draft") toolParent=Screen.Chat
-        sync("courses/turns",body,if(action=="draft") Screen.Library else Screen.Chat)
+        val match=when(action){
+            "start" -> similarCourse(value,null,courses+plans)
+            "confirm","plan" -> similarCourse("",course,courses)
+            else -> null
+        }
+        if(match!=null) duplicate=match to body else sendTurn(body)
     }
     val question = data.optJSONObject("question")
     val feedback = data.optJSONObject("feedback")
     val cards = data.optJSONArray("mistakes")?.rows().orEmpty()
     val due = data.optJSONArray("due")?.rows().orEmpty()
     val reviewing = data.optBoolean("reviewing")
+    val detailScroll=remember(selectedGoal){androidx.compose.foundation.ScrollState(0)}
     val enabled = online && !busy
     val count = if (reviewing || question == null) 2 else if (question.getString("item_version_id") == "q1-v1") 0 else 1
     val englishVersion = if (screen == Screen.English) data.optJSONObject("english")?.optInt("version") else null
@@ -218,8 +312,8 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
         mutableStateOf<String?>(null)
     }
     fun openMail() { if (!busy) screen = Screen.Campus }
-    if (screen == Screen.Chat || screen == Screen.Plan) {
-        GoalChat(user,selectedGoal,selected,{chosen=it},drafts,course,isEnglish,screen==Screen.Plan,busy,enabled,notice,{ sync() },{ up() },::turn,::tool)
+    if (screen in listOf(Screen.Chat,Screen.Plan,Screen.Conversation)) {
+        key(selectedGoal) { GoalChat(user,selectedGoal,selected,{chosen=it},drafts,course,isEnglish,when(screen){Screen.Plan->true;Screen.Conversation->false;else->null},busy,enabled,notice,{ sync() },{ up() },::turn,::tool) }
         return
     }
     if(screen==Screen.Profile) {
@@ -234,10 +328,10 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
         profileParent=screen
         screen=Screen.Profile
     }
-    val tabbed=screen in listOf(Screen.Goals,Screen.Course)
+    val tabbed=screen in listOf(Screen.Goals,Screen.Course,Screen.Tasks)
     Column(Modifier.safeDrawingPadding().fillMaxSize()){
-    key(screen, question?.optString("attempt_token"), englishVersion, mailVersion) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+    key(screen, selectedGoal, question?.optString("attempt_token"), englishVersion, mailVersion) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(if(screen==Screen.Course) detailScroll else rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if(screen==Screen.Goals) {
@@ -248,19 +342,19 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                     }
                     Badge("连续 ${data.optInt("streak")} 天",icon=R.drawable.ui_flame)
                     ProfileButton(avatar,!busy,::profile)
-                } else if(screen==Screen.Course){
-                    TextButton({up()},enabled=!busy){Glyph(R.drawable.ui_arrow_left);Text(" 首页",color=Ink)}
+                } else if(screen==Screen.Course || screen==Screen.Tasks){
+                    TextButton({up()}){Glyph(R.drawable.ui_arrow_left);Text(if(screen==Screen.Course && listParent==Screen.Tasks)" 全部任务" else " 首页",color=Ink)}
                     Spacer(Modifier.weight(1f))
-                    Badge("●  "+(course?.phase() ?: "待规划"))
+                    if(screen==Screen.Course && course!=null && canChat) TextButton({managing=course},enabled=enabled){Text("管理任务")}
                 } else {
-                    TextButton({ up() }, enabled = !busy) {
+                    TextButton({ up() }) {
                         val interviewing = screen == Screen.Advisor && data.optJSONObject("advisor")?.isNull("field") == false
                         Text(when {
                             screen==Screen.Course -> "‹  全部目标"
                             screen == Screen.Question || interviewing -> "暂停学习"
                             screen==Screen.Home -> "‹  英语学习"
                             screen==Screen.Words -> "‹  返回任务"
-                            screen in listOf(Screen.Maps,Screen.Quiz,Screen.Memory,Screen.Library) -> when(toolParent){Screen.Chat,Screen.Plan->"‹  返回对话";Screen.Home->"返回今日";else->"‹  返回"}
+                            screen in listOf(Screen.Maps,Screen.Quiz,Screen.Memory,Screen.Library) -> when(toolParent){Screen.Conversation,Screen.Chat,Screen.Plan->"‹  返回对话";Screen.Home->"返回今日";else->"‹  返回"}
                             else -> "返回今日"
                         })
                     }
@@ -277,27 +371,28 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 TextButton({ sync() }, enabled = !busy) { Text("重新同步") }
             }
             if (!data.has("session")) return@Column
+            if(!canChat) Text("请更新到 0.20.0 版后端，再使用规划草稿和任务管理。",color=Muted)
             val advisor = data.optJSONObject("advisor")
             val english = data.optJSONObject("english")
             fun openEnglish() {
                 if (!busy) screen = Screen.English
             }
             when (screen) {
-                Screen.Chat, Screen.Plan, Screen.Profile -> Unit
-                Screen.Goals -> GoalList(query,{ query=it },courses,englishId,allCards,canChat,enabled) { id ->
-                    if(!busy) {
-                        selectedGoal=id ?: java.util.UUID.randomUUID().toString()
-                        screen=if(id==null) Screen.Chat else Screen.Course
-                    }
+                Screen.Chat, Screen.Plan, Screen.Profile, Screen.Conversation -> Unit
+                Screen.Tasks -> TaskList(courses,plans,hidden,englishId,enabled && canChat,{openGoal(it)},{managing=it})
+                Screen.Goals -> GoalList(query,{ query=it },courses,englishId,allCards,data.optJSONObject("word_decks"),data.optJSONArray("notes")?.rows().orEmpty(),plans.size,{screen=Screen.Tasks},canChat,enabled) { id ->
+                    openGoal(id)
                 }
-                Screen.Course -> GoalOverview(user.id,course,isEnglish,ready,memories.size,canChat,enabled,
-                    { screen=Screen.Chat }, { screen=Screen.Plan }, deck,::tool)
+                Screen.Course -> saved.SaveableStateProvider(selectedGoal) {
+                    GoalOverview(user.id,course,isEnglish,ready,memories.size,canChat,enabled,
+                        { if(isEnglish) openGoal(null,listParent) else screen=Screen.Chat }, { screen=Screen.Plan }, deck,::tool)
+                }
                 Screen.Words -> WordPage(deck,isEnglish,enabled,{screen=Screen.Home}) { card, rating ->
                     sync("word-reviews",JSONObject().put("goal_id",selectedGoal)
                         .put("word",card.getString("word")).put("version",card.getInt("version")).put("rating",rating))
                 }
                 Screen.Week -> data.optJSONObject("week")?.let { WeekPage(it, enabled) { body -> sync("followup",body) } }
-                Screen.Quiz -> QuizPage(user, selectedGoal, enabled, data) { answer -> sync("quiz-attempts", answer) }
+                Screen.Quiz -> QuizPage(user, selectedGoal, enabled, data,{screen=Screen.Library}) { answer -> sync("quiz-attempts", answer) }
                 Screen.Library -> LibraryPage(user, selectedGoal) {
                     mapSource = it
                     screen = Screen.Maps
@@ -456,9 +551,11 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
             }
         }
     }
-    if(tabbed && data.has("session")) Tabs(screen,!busy){ target ->
-        if (selectedGoal.isEmpty() || (course==null && !isEnglish)) selectedGoal=englishId
-        screen=target
+    if(tabbed && data.has("session")) Tabs(screen,true){ target ->
+        navigation++
+        if(target==Screen.Chat && !canChat) screen=Screen.Goals
+        else if(target==Screen.Chat && (course==null || isEnglish)) openGoal(null)
+        else screen=target
     }
     }
 }

@@ -12,8 +12,9 @@ import jsonschema
 import pgserver
 import psycopg
 from fastapi.testclient import TestClient
-from main import ROOT, create_app
 from reportlab.pdfgen.canvas import Canvas
+
+from main import ROOT, create_app
 from sample_library import DIR
 from verify import spec, student
 
@@ -191,10 +192,16 @@ def verify(client, url):
         )
         z.writestr(
             "xl/worksheets/sheet1.xml",
-            '<worksheet xmlns="urn:x"><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Room 700</t></is></c></row></sheetData></worksheet>',
+            '<worksheet xmlns="urn:x"><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Room 700</t></is></c></row><row><c t="inlineStr"><is><t>Student</t></is></c><c><v>123</v></c></row></sheetData></worksheet>',
         )
     sheet = change("replace", bad, name="table.xlsx", raw=book.getvalue())
     wait(sheet)
+    for question in ("只列出表头，不要推测", "有哪些字段", "列名是什么"):
+        header = ask(question, sheet)
+        assert (
+            len(header["hits"]) == 1 and "Geology lesson | Room 700" in header["answer"]
+        )
+        assert "Student" not in header["answer"] and header["hits"][0]["position"] == 0
     assert (
         ask("Geology lesson", sheet)["hits"][0]["body"] == "Geology lesson | Room 700"
     )

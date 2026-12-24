@@ -82,7 +82,10 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
     var advanced by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    val idle = progress.isBlank()
+    var picking by remember { mutableStateOf(false) }
+    var pendingUri by remember { mutableStateOf<Uri?>(null) }
+    var fileLabel by remember { mutableStateOf("") }
+    val idle = progress.isBlank() && !picking && pendingUri==null
     fun fetch(path: String, body: JSONObject? = null) = request(user.host, path, user.token,
         body?.toString(), if (body != null) UUID.randomUUID().toString() else null)
     fun runTask(label: String, work: suspend () -> Unit) {
@@ -150,8 +153,37 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { answer ->
         val uri = answer.data?.data?.takeIf { answer.resultCode == Activity.RESULT_OK }
-        if (uri != null) change(if (replacing == null) "upload" else "replace", replacing, uri)
-        replacing = null
+        picking=false
+        if(uri==null) replacing=null
+        else runTask("正在读取文件信息") {
+            fileLabel=withContext(Dispatchers.IO) {
+                val resolver=context.contentResolver
+                val size=resolver.query(uri,arrayOf(OpenableColumns.SIZE),null,null,null)?.use {
+                    if(it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+                }
+                require(size==null || size in 1..10485760)
+                documentName(resolver,uri)+" · "+(size?.let{"$it 字节"} ?: "文件管理器未提供大小")
+            }
+            pendingUri=uri
+        }
+    }
+    fun pick(old:JSONObject?) {
+        if(picking || !idle) return
+        picking=true
+        replacing=old
+        error=""
+        try { picker.launch(documentIntent()) }
+        catch(e:android.content.ActivityNotFoundException) { picking=false;error="未找到可用的文件管理器" }
+    }
+    pendingUri?.let { uri ->
+        fun cancel() { pendingUri=null;replacing=null }
+        AlertDialog(onDismissRequest=::cancel,title={Text(if(replacing==null)"确认导入资料？" else "确认替换资料？")},
+            text={Text(fileLabel)},dismissButton={TextButton(::cancel){Text("取消")}},
+            confirmButton={TextButton({
+                val old=replacing
+                cancel()
+                change(if(old==null)"upload" else "replace",old,uri)
+            }){Text("确认上传")}})
     }
     LaunchedEffect(user.id) {
         runTask("读取资料") { refresh() }
@@ -160,7 +192,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
     LaunchedEffect(pending) {
         while (pending) {
             delay(1300)
-            if (progress.isBlank() && error.isBlank()) {
+            if (!picking && pendingUri==null && progress.isBlank() && error.isBlank()) {
                 try { refresh() } catch (e: java.io.IOException) { error = "加载失败，请刷新。" }
             }
         }
@@ -195,7 +227,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
     }
     Text("仅本人可见 · 每份最多 10 MB\n$supported\n文本文件请用 UTF-8，图片课件需先转文字。", color = Muted)
-    if (!idle) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(progress) }
+    if (picking || progress.isNotEmpty()) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(if(picking)"正在打开文件选择器…" else progress) }
     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     val page = original
     if (page != null) {
@@ -212,7 +244,7 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
         return
     }
     Row {
-        Button({ replacing = null; picker.launch(documentIntent()) }, enabled = idle) { Text("导入资料") }
+        Button({ pick(null) }, enabled = idle) { Text("导入资料") }
         TextButton({ runTask("刷新中") { refresh() } }, enabled = idle) { Text("刷新列表") }
     }
     if (files.isEmpty() && idle) Text("从文件中选择一份讲义，建好索引后即可提问。")
@@ -233,14 +265,14 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
                     Text("思维导图 · " + source.getString("name"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (state == "failed") TextButton({ change("retry", source) }, enabled = idle) { Text("重试解析") }
-                TextButton({ replacing = source; picker.launch(documentIntent()) }, enabled = idle) { Text("替换") }
+                TextButton({ pick(source) }, enabled = idle) { Text("替换") }
                 TextButton({ deleting = source }, enabled = idle) { Text("删除") }
             }
         }
     }
     deleting?.let { file ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除 " + file.getString("name") + "？") },
-            text = { Text("原文和索引会一起移除，依赖该版本的题目将暂停。") },
+            text = { Text("应用内原文和索引将移除，相关题目暂停。应用宝等外部文件传输服务仍可能保留副本，请到对应服务单独删除。") },
             confirmButton = { TextButton({ deleting = null; change("delete", file) }) { Text("确认删除") } },
             dismissButton = { TextButton({ deleting = null }) { Text("取消") } })
     }

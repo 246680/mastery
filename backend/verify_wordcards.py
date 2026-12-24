@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pgserver
 from fastapi.testclient import TestClient
+
 from main import ROOT, create_app
 from verify import call, student
 from verify_courses import fake
@@ -56,6 +57,13 @@ def test(url):
                 "courses/turns",
                 a,
                 {"action": "start", "value": title, "id": gid, "version": 0},
+            )
+            assert gid not in decks()
+            call(
+                client,
+                "courses/turns",
+                a,
+                {"action": "confirm", "value": "practice", "id": gid, "version": 1},
             )
         return gid
 

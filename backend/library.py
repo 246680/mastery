@@ -13,13 +13,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-import originals
 import psycopg
+from psycopg.rows import dict_row
+from pydantic import BaseModel, ConfigDict, Field
+
+import originals
 import quizzes
 from fetch_encoder import REV, ROOT
 from office_text import ParseError, office_paragraphs
-from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict, Field
 
 LIMIT = 10 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -171,6 +172,8 @@ def chunks(name, raw):
         line = line.strip().replace("\x00", "")
         if not line:
             continue
+        if name.lower().endswith(".csv") and not result:
+            chapter = line[:120]
         if heading or re.match(
             r"^(#{1,6}\s|第.{1,8}[章节]|chapter\s+\d+)", line, re.IGNORECASE
         ):
@@ -395,6 +398,45 @@ def search(db, owner, q, graph):
     ).fetchall()
     if not ready or selected != {s["id"]: s["version"] for s in ready}:
         raise LookupError
+    if re.search(
+        r"表头|列名|有哪些字段|字段名|字段有哪些|column names?|headers?",
+        q.question,
+        re.IGNORECASE,
+    ):
+        rows = db.execute(
+            """SELECT p.source_id,p.version,p.position,s.name,p.chapter,p.page,p.paragraph,p.body
+          FROM table_header h JOIN passage p ON p.source_id=h.source_id AND p.version=h.version
+            AND p.paragraph=h.paragraph AND p.page IS NOT DISTINCT FROM h.page
+          JOIN source s ON s.id=p.source_id AND s.version=p.version
+          WHERE p.owner=%s AND p.source_id=ANY(%s) ORDER BY p.source_id,p.position""",
+            (owner, list(selected)),
+        ).fetchall()
+        sheets = {}
+        for row in rows:
+            sheets.setdefault((row["name"], row["page"], row["source_id"]), []).append(
+                row
+            )
+        hits = []
+        answers = []
+        for (name, page, _), parts in sheets.items():
+            line = "".join(p["body"] for p in parts)
+            columns = [
+                c.strip()
+                for c in re.split(r" \| " if page is not None else ",", line)
+                if c.strip()
+            ]
+            if len(columns) < 2 or any(
+                re.fullmatch(r"[+-]?\d+(\.\d+)?", c) for c in columns
+            ):
+                continue
+            hits.extend(parts)
+            prefix = f"{name} · 工作表 {page}  " if page is not None else f"{name}  "
+            answers.append(line if len(sheets) == 1 else prefix + line)
+        return {
+            "scope": ready,
+            "hits": hits,
+            "answer": "\n".join(answers) or "所选资料的首行无法确认表头，请核对原文。",
+        }
     vec = vectors([q.question], True)[0]
     rows = db.execute(
         """WITH allowed AS MATERIALIZED (SELECT p.*,s.name FROM passage p JOIN source s ON p.source_id=s.id

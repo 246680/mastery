@@ -184,7 +184,7 @@ def candidates(state, starter):
     groups = state.get("word_groups", [])
     modules = state.get("modules", [])
     i = state.get("index", 0)
-    if not starter and not (any(groups) or ENGLISH.search(goal)):
+    if not starter and not ENGLISH.search(goal):
         return None
     if modules and i >= len(modules):
         return "回顾已学单词", [], None
@@ -250,7 +250,9 @@ def candidates(state, starter):
 
 
 def decks(db, owner, now, states, starter):
-    goals = {s["id"]: s for s in states}
+    goals = {
+        s["id"]: s for s in states if s.get("confirmed") and s.get("folder") == "open"
+    }
     if starter:
         goals.setdefault(starter, {})
     known = {}
@@ -265,7 +267,7 @@ def decks(db, owner, now, states, starter):
     for gid, state in goals.items():
         history = known.get(gid, {})
         plan = candidates(state, gid == starter)
-        if not plan and not history:
+        if not plan:
             continue
         title, words, book = plan or ("已学单词", [], None)
         due = [r for r in history.values() if r["due_at"] <= now]
@@ -314,6 +316,10 @@ def decks(db, owner, now, states, starter):
                     break
         head = next(iter(due or fresh), None)
         result[gid] = {
+            "vocabulary": [
+                {"word": r["word"], "meaning": r["meaning"]} for r in history.values()
+            ]
+            + fresh,
             "topic": title,
             "due": len(due),
             "fresh": len(fresh),

@@ -30,7 +30,7 @@ abstract class StudyDatabase : RoomDatabase() {
     abstract fun studies(): StudyDao
 }
 
-class ApiError(val status: Int, val code: String) : IOException(code)
+class ApiError(val status: Int, val code: String, val retryAfter:Int = 0) : IOException(code)
 class TurnError(message: String) : IOException(message)
 
 private fun endpoint(host: String): String {
@@ -41,7 +41,7 @@ private fun endpoint(host: String): String {
 
 internal fun request(
     host: String, path: String, token: String? = null,
-    body: String? = null, key: String? = null, invite: String = ""
+    body: String? = null, key: String? = null, invite: String = "", device:String? = null
 ): JSONObject {
     val connection = URL("${endpoint(host)}/api/v1/$path").openConnection() as HttpURLConnection
     try {
@@ -50,6 +50,7 @@ internal fun request(
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (invite.isNotEmpty()) connection.setRequestProperty("X-Invite", invite)
+        device?.let { connection.setRequestProperty("X-Device-ID", it) }
         token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
         key?.let { connection.setRequestProperty("Idempotency-Key", it) }
         if (body != null) {
@@ -63,7 +64,7 @@ internal fun request(
         if (status !in 200..299) {
             val error = connection.errorStream?.bufferedReader()?.use { it.readText() }
             val code = error?.let { runCatching { JSONObject(it).getString("code") }.getOrNull() }
-            throw ApiError(status, code ?: "HTTP_$status")
+            throw ApiError(status, code ?: "HTTP_$status", connection.getHeaderFieldInt("Retry-After",0))
         }
         return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
     } finally {
@@ -83,6 +84,7 @@ class StudyStore(context: Context) {
     private val storage = if (BuildConfig.CLOUD_HOST.isNotEmpty() && BuildConfig.APPLICATION_ID.endsWith(".studio"))
         "cloud-" + BuildConfig.CLOUD_HOST.replace(':', '-') + "-" else ""
     private val prefs = context.getSharedPreferences(storage + "auth", Context.MODE_PRIVATE)
+    private val install = context.getSharedPreferences("installation", Context.MODE_PRIVATE)
     private val database = Room.databaseBuilder(context, StudyDatabase::class.java, storage + "lessons.db").build()
     private val dao get() = database.studies()
 
@@ -97,7 +99,10 @@ class StudyStore(context: Context) {
     fun login(host: String, name: String, password: String, register: Boolean, invite: String = ""): Account {
         val body = JSONObject().put("username", name).put("password", password).toString()
         if (register) request(host, "auth/register", body = body, invite = invite)
-        val data = request(host, "auth/login", body = body)
+        val device = install.getString("id", null) ?: UUID.randomUUID().toString().also {
+            install.edit().putString("id", it).apply()
+        }
+        val data = request(host, "auth/login", body = body, device = device)
         val account = Account(host, name, data.getString("user_id"), data.getString("access_token"))
         prefs.edit().putString("host", host).putString("name", name)
             .putString("id", account.id).putString("token", account.token).apply()

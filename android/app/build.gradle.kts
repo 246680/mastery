@@ -17,8 +17,8 @@ android {
         targetSdk = 37
         buildConfigField("String", "CLOUD_HOST", "\"" + cloudHost + "\"")
         manifestPlaceholders["appTitle"] = if (providers.gradleProperty("studio").isPresent) "学有所成·本地" else "学有所成"
-        versionCode = if (replaceStudio) 24 else 23
-        versionName = "0.19.0"
+        versionCode = if (replaceStudio) 26 else 25
+        versionName = "0.20.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {

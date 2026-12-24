@@ -1,6 +1,7 @@
 x-small: &small
   MASTERY_SHARED_ENCODER: "1"
   MASTERY_SMALL: "1"
+  MASTERY_TRUST_PROXY: "1"
   MASTERY_INVITE: ${MASTERY_INVITE:?set a private invitation code}
   MASTERY_TUTOR_PROVIDER: deepseek
   DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}

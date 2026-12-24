@@ -12,6 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
@@ -42,14 +44,26 @@ internal fun Badge(text:String, dark:Boolean=false, icon:Int?=null) {
 }
 
 @Composable
-internal fun AuthField(title:String, hint:String, value:String, enabled:Boolean, password:Boolean=false, change:(String)->Unit){
+internal fun AuthField(title:String, hint:String, value:String, enabled:Boolean, password:Boolean=false, limit:Int=if(password) PASSWORD_LIMIT else Int.MAX_VALUE, overflow:(Boolean)->Unit={}, change:(String)->Unit){
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(title,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
-        OutlinedTextField(value,change,Modifier.fillMaxWidth(),enabled=enabled,singleLine=true,shape=Tile,
+        var visible by remember { mutableStateOf(false) }
+        var exceeded by remember { mutableStateOf(false) }
+        OutlinedTextField(value,{ next ->
+            exceeded = next.characters() > limit
+            overflow(exceeded)
+            if(!exceeded) change(next)
+        },Modifier.fillMaxWidth(),enabled=enabled,singleLine=true,shape=Tile,
             placeholder={Text(hint,color=Muted)},
             keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=if(password) KeyboardType.Password else KeyboardType.Text),
-            visualTransformation=if(password) PasswordVisualTransformation() else VisualTransformation.None,
+            trailingIcon=if(!password) null else {{
+                val action=if(visible)"隐藏" else "显示"
+                TextButton({visible=!visible},enabled=enabled,modifier=Modifier.semantics{contentDescription=action+title}){Text(action)}
+            }},
+            visualTransformation=if(password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
             colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=Stone,unfocusedBorderColor=Color(0xFFE9EBEF)))
+        if(exceeded) Text("超出 $limit 个字符，请重新输入",color=MaterialTheme.colorScheme.error)
+        else if(value.characters()==limit) Text("已达上限 $limit 个字符",color=Muted)
     }
 }
 
@@ -57,8 +71,8 @@ internal fun AuthField(title:String, hint:String, value:String, enabled:Boolean,
 internal fun Tabs(screen:Screen,enabled:Boolean,open:(Screen)->Unit){
     HorizontalDivider(color=Color(0xFFE3E5EA))
     Row(Modifier.fillMaxWidth().height(60.dp)) {
-        for ((s,id,title) in listOf(Triple(Screen.Goals,R.drawable.ui_home,"首页"),Triple(Screen.Course,R.drawable.ui_list_check,"任务"),Triple(Screen.Chat,R.drawable.ui_message,"对话"))){
-            val color=if(screen==s) Pine else Muted
+        for ((s,id,title) in listOf(Triple(Screen.Goals,R.drawable.ui_home,"首页"),Triple(Screen.Tasks,R.drawable.ui_list_check,"任务"),Triple(Screen.Chat,R.drawable.ui_message,"对话"))){
+            val color=if(screen==s || screen==Screen.Course && s==Screen.Tasks) Pine else Muted
             Column(Modifier.weight(1f).fillMaxHeight().clickable(enabled=enabled){open(s)},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                 Glyph(id,color,22)

@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-import courses
 import jsonschema
 import pgserver
 from fastapi.testclient import TestClient
+
+import courses
 from main import ROOT, create_app
 from verify import call, spec, student
 
@@ -115,7 +116,9 @@ def test(url):
     ).validate
 
     def act(action, value="", status=200, **extra):
-        s = next((r for r in read()["courses"] if r["id"] == goal), {})
+        s = next(
+            (r for r in read()["courses"] + read()["drafts"] if r["id"] == goal), {}
+        )
         body = {
             "id": goal,
             "action": action,
@@ -128,7 +131,9 @@ def test(url):
         if status == 200:
             call(client, "courses/turns", a, body, key=key)
             call(client, "courses/turns", a, body, status=409)
-            current = next(r for r in read()["courses"] if r["id"] == goal)
+            current = next(
+                r for r in read()["courses"] + read()["drafts"] if r["id"] == goal
+            )
             validate(current)
             return current
 

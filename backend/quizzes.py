@@ -12,6 +12,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
+
 from tutor_provider import MODEL, REV
 
 
@@ -287,7 +288,7 @@ def review(db, id, action, reviewer, reason):
 
 def pool(db, owner, goal_id=""):
     jobs = db.execute(
-        "SELECT j.id,j.state,j.skill,j.difficulty,j.error,j.tries,s.name FROM quiz_job j JOIN source s ON s.id=j.source_id WHERE j.owner=%s AND (%s='' OR s.goal_id=%s) ORDER BY created DESC LIMIT 30",
+        "SELECT j.id,j.state,j.skill,j.difficulty,j.error,j.tries,s.name,j.source_id,j.version,j.position FROM quiz_job j JOIN source s ON s.id=j.source_id WHERE j.owner=%s AND (%s='' OR s.goal_id=%s) ORDER BY created DESC LIMIT 30",
         (owner, goal_id, goal_id),
     ).fetchall()
     rows = db.execute(
@@ -305,6 +306,7 @@ def pool(db, owner, goal_id=""):
         rows.sort(key=lambda r: r["picked"] is None and r["skill"] != jobs[0]["skill"])
     return {
         "jobs": jobs,
+        "available": sum(x["picked"] is None for x in rows),
         "next": next((x for x in rows if x["picked"] is None), None),
         "history": [x for x in rows if x["picked"] is not None][:20],
     }

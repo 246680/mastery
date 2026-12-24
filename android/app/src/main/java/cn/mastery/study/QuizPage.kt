@@ -11,34 +11,61 @@ private val statusLabels = mapOf("queued" to "排队中", "running" to "命题�
     "failed" to "生成失败，可练已发布库存题", "published" to "已发布", "closed" to "已关闭")
 
 @Composable
-fun QuizPage(user: Account, goal:String, enabled: Boolean, snapshot: JSONObject, submit: (JSONObject) -> Unit) {
+fun QuizPage(user: Account, goal:String, enabled: Boolean, snapshot: JSONObject, library:()->Unit, submit: (JSONObject) -> Unit) {
     val scope = rememberCoroutineScope()
     var pool by remember { mutableStateOf<JSONObject?>(null) }
     var notice by remember { mutableStateOf("") }
     var citation by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var showQuestion by remember { mutableStateOf(true) }
-    LaunchedEffect(snapshot, refresh) {
+    var loading by remember { mutableStateOf(true) }
+    var retry by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(goal,snapshot,refresh) {
         do {
+            loading=true
             try {
+                retry?.let { job ->
+                    val body=JSONObject()
+                    listOf("source_id","version","position","skill","difficulty").forEach { body.put(it,job.get(it)) }
+                    withContext(Dispatchers.IO) {
+                        request(user.host,"quiz-jobs",user.token,body.toString(),java.util.UUID.randomUUID().toString())
+                    }
+                    retry=null
+                }
                 val loaded = withContext(Dispatchers.IO) { request(user.host, "quiz-jobs?goal_id=$goal", user.token) }
+                val polling=loaded.getJSONArray("jobs").rows().any { it.optString("state") in listOf("queued","running","review") }
+                val changed=pool?.toString()!=loaded.toString()
                 pool = loaded
-                notice = ""
-                if (loaded.getJSONArray("jobs").rows().none { it.getString("state") in listOf("queued","running","review") }) break
-            } catch (e: java.io.IOException) {
-                notice = "加载失败，请检查登录和网络后刷新。"
+                notice = quizFeedback(changed,loaded.optInt("available"))
+                if (!polling) break
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                retry=null
+                notice=when(e) {
+                    is java.net.SocketTimeoutException -> quizFeedback(false,0,"连接超时")
+                    is ApiError -> quizFeedback(false,0,if(e.status==429)"已达命题额度" else "服务返回 ${e.status}")
+                    else -> quizFeedback(false,0,"请检查网络或重新登录")
+                }
                 break
-            }
+            } finally { loading=false }
             delay(3000)
         } while (isActive)
     }
     Heading("材料测验")
     Text("在私人资料库打开引用，选择「用此段生成测验」。仅审核通过的题目可练习。", color = Muted)
-    TextButton({ refresh++; citation = "" }) { Text("刷新题库") }
-    if (notice.isNotBlank()) Text(notice)
+    TextButton({ if(!loading) {loading=true;refresh++;citation=""} },enabled=!loading) {
+        Text(if(loading)"正在刷新…" else if(notice.startsWith("刷新失败"))"重试刷新题库" else "刷新题库")
+    }
+    if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else if (notice.isNotBlank()) Text(notice)
     val data = pool ?: return
-    val next = data.optJSONObject("next")
-    val history = data.getJSONArray("history").rows()
+    fun valid(item:JSONObject):Boolean {
+        val options=item.optJSONArray("options") ?: return false
+        return !item.textOrNull("prompt").isNullOrBlank() && !item.textOrNull("item").isNullOrBlank() &&
+            options.length()>=2 && (0 until options.length()).all { !options.optJSONObject(it)?.textOrNull("text").isNullOrBlank() }
+    }
+    val next = data.optJSONObject("next")?.takeIf(::valid)
+    val history = data.optJSONArray("history")?.rows().orEmpty().filter(::valid)
     if (showQuestion && next != null) {
         key(next.getString("item")) {
             var selected by remember { mutableIntStateOf(-1) }
@@ -88,7 +115,20 @@ fun QuizPage(user: Account, goal:String, enabled: Boolean, snapshot: JSONObject,
         }
     }
     Heading("命题任务")
-    data.getJSONArray("jobs").rows().forEach {
+    val jobs=data.getJSONArray("jobs").rows()
+    if(jobs.isEmpty()) Text("还没有命题任务。选择一段资料即可生成题目。",color=Muted)
+    if(next==null) OutlinedButton(library,enabled=enabled){Text("去资料库生成题目")}
+    if(jobs.any{it.optString("state") in listOf("queued","running")}) LinearProgressIndicator(Modifier.fillMaxWidth())
+    jobs.forEach {
+        if(it.optString("state")=="failed") {
+            Text(when(it.optString("error")){
+                "lease","timeout"->"命题超时"
+                "provider"->"命题服务未能响应"
+                ""->"没有生成新的有效题目"
+                else->"命题服务或题目校验失败"
+            })
+            if(it.has("source_id")) TextButton({if(!loading){loading=true;retry=it;refresh++}},enabled=enabled && !loading){Text("重新命题")}
+        }
         val skill = if (it.getString("skill") == "detail") "细节" else "应用"
         val level = if (it.getString("difficulty") == "basic") "基础" else "进阶"
         Text(it.getString("name")+" · $skill · $level · "+statusLabels[it.getString("state")])

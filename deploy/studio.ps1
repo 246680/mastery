@@ -10,7 +10,7 @@ try {
         $target=@("-d")
         if ($Device) {$target=@("-s",$Device)}
         if ($Action -eq "install") {
-            $apk="android/app/build/outputs/pilot/mastery-0.19.0-local.apk"
+            $apk="android/app/build/outputs/pilot/mastery-0.20.0-local.apk"
             if (!(Test-Path $apk)) {throw "Local studio APK missing: $apk"}
             & "$adb/platform-tools/adb.exe" @target install -r $apk
             if ($LASTEXITCODE) {throw "Install failed. Check USB debugging and authorize this computer."}
@@ -23,7 +23,7 @@ try {
             "DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content $settings -Encoding ascii
         }
         $env:DB_PASSWORD=(Get-Content $settings -Raw).Trim().Substring(12)
-        $env:PILOT_TAG="0.19.0"
+        $env:PILOT_TAG="0.20.0"
         $env:PILOT_PORT="18016"
         $env:MASTERY_INVITE="local"
         $env:COMPOSE_PROGRESS="quiet"

@@ -8,13 +8,14 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jsonschema
-import library
 import pgserver
 import psycopg
-import quizzes
 from fastapi.testclient import TestClient
-from main import ROOT, create_app
 from psycopg.rows import dict_row
+
+import library
+import quizzes
+from main import ROOT, create_app
 from verify import spec, student
 
 
@@ -126,7 +127,12 @@ def verify(url):
         )
         question = call("quiz-jobs")["next"]
         assert not any(question[k] for k in ("solution", "reason", "evidence"))
-        assert call("quiz-jobs", token=b) == {"jobs": [], "next": None, "history": []}
+        assert call("quiz-jobs", token=b) == {
+            "jobs": [],
+            "available": 0,
+            "next": None,
+            "history": [],
+        }
         attempt = {"item": question["item"], "picked": 1}
         call("quiz-attempts", attempt, b, 409)
         call("quiz-jobs", {**cmd, "difficulty": "advanced"}, status=202)

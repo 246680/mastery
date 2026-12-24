@@ -7,6 +7,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
+import psycopg
+import yaml
+from fastapi import APIRouter, Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field
+
 import campus
 import courses
 import english
@@ -14,20 +23,13 @@ import followup
 import learner
 import lexicon
 import library
+import login_guard
 import memory
 import mindmaps
-import psycopg
 import quizzes
 import wordcards
-import yaml
 from advisor import Models, Turn, graph_for, stream_turn
 from advisor import latest as advisor_state
-from fastapi import APIRouter, Depends, FastAPI, Header, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parent
 Text = Annotated[str, Field(min_length=1)]
@@ -38,13 +40,18 @@ class Input(BaseModel):
 
 
 class Credentials(Input):
-    username: Text
-    password: str = Field(min_length=8)
+    username: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
+    password: str = Field(min_length=8, max_length=256)
+
+
+def validate_password(value):
+    if len(value) > 256 or sum(not ch.isspace() for ch in value) < 8:
+        raise Problem("PASSWORD_POLICY", 422)
 
 
 class PasswordChange(Input):
     current: str = Field(min_length=1)
-    new: str = Field(min_length=8, max_length=256, pattern=r"\S")
+    new: str
 
 
 class Goal(Input):
@@ -343,6 +350,10 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
 
     @app.exception_handler(RequestValidationError)
     def invalid(request, exc):
+        if request.url.path.endswith("/auth/register") and any(
+            e["loc"][-1] == "password" for e in exc.errors()
+        ):
+            return problem(request, Problem("PASSWORD_POLICY", 422))
         return problem(request, Problem("INVALID_INPUT", 422))
 
     def connection():
@@ -406,6 +417,18 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return perform
 
     write = Depends(writer)
+
+    @api.post("/courses/organize")
+    def organize(body: courses.Organize, perform=write):
+        def save(db, owner):
+            try:
+                return courses.organize(db, owner, body, clock())
+            except LookupError as exc:
+                raise Problem("STALE_VERSION") from exc
+            except ValueError as exc:
+                raise Problem("GROUP_NOT_EMPTY", 422) from exc
+
+        return perform(body, save, 200)
 
     @api.post("/courses/turns")
     def course_turn(body: courses.Command, perform=write):
@@ -569,8 +592,18 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
 
     @api.post("/auth/register", status_code=201)
     def register(body: Credentials, db=database, x_invite: str = Header("")):
+        validate_password(body.password)
+        if (
+            not body.username.strip()
+            or body.username.strip() != body.username
+            or len(x_invite) > 128
+        ):
+            raise Problem("INVALID_INPUT", 422)
         invite = os.getenv("MASTERY_INVITE", "")
-        if invite and not secrets.compare_digest(invite.encode(), x_invite.encode()):
+        if invite and (
+            not x_invite.strip()
+            or not secrets.compare_digest(invite.encode(), x_invite.encode())
+        ):
             raise Problem("INVITE_REQUIRED", 403)
         salt = secrets.token_bytes(16)
         row = db.execute(
@@ -584,14 +617,20 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return row
 
     @api.post("/auth/login")
-    def login(body: Credentials, db=database):
+    def login(request: Request, body: Credentials, db=database):
+        limits = login_guard.buckets(request, body.username)
+        rows = login_guard.lock(db, limits, clock())
+        now = clock()
+        wait = max((r["until_at"] - now).total_seconds() for r in rows)
+        if wait > 0:
+            return login_guard.wait_response(wait)
         row = db.execute(
             "SELECT * FROM account WHERE username=%s FOR UPDATE", (body.username,)
         ).fetchone()
-        if not row or not secrets.compare_digest(
-            password_hash(body.password, row["salt"]), row["password_hash"]
-        ):
-            raise Problem("UNAUTHENTICATED", 401)
+        candidate = password_hash(body.password, row["salt"] if row else bytes(16))
+        if not row or not secrets.compare_digest(candidate, row["password_hash"]):
+            return login_guard.failed(db, rows, limits, now)
+        db.execute("DELETE FROM login_limit WHERE bucket=%s", (next(iter(limits)),))
         token = secrets.token_urlsafe(32)
         db.execute(
             "INSERT INTO login_token VALUES (%s,%s,%s)",
@@ -621,6 +660,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
     def change_password(
         body: PasswordChange, db=database, owner=user, authorization: str = Header("")
     ):
+        validate_password(body.new)
         # Keep credentials out of the study command queue and receipt table.
         row = db.execute(
             "SELECT salt,password_hash FROM account WHERE id=%s FOR UPDATE", (owner,)
@@ -672,7 +712,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         def create(db, owner):
             required(
                 db.execute(
-                    "SELECT id FROM goal WHERE id=%s AND owner=%s",
+                    "SELECT id FROM goal WHERE id=%s AND owner=%s AND NOT EXISTS (SELECT FROM course WHERE goal_id=goal.id)",
                     (body.goal_id, owner),
                 ).fetchone()
             )
@@ -801,7 +841,17 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
         return {
             "profile": learner.profile(db, owner),
             "activity": activity_summary,
-            "courses": states,
+            "courses": [s for s in states if s["confirmed"] and s["folder"] == "open"],
+            "notes": db.execute(
+                """SELECT c.goal_id,t.version,t.input FROM course c JOIN goal g ON g.id=c.goal_id
+                JOIN course_task a ON a.goal_id=c.goal_id JOIN course_turn t ON t.goal_id=c.goal_id
+                WHERE g.owner=%s AND c.folder='open' AND t.action='notes' ORDER BY t.at DESC""",
+                (owner,),
+            ).fetchall(),
+            "drafts": [
+                s for s in states if not s["confirmed"] and s["folder"] == "open"
+            ],
+            "shelved": [s for s in states if s["folder"] != "open"],
             "word_decks": wordcards.decks(
                 db, owner, clock(), states, session and session["goal_id"]
             ),

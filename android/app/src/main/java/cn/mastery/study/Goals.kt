@@ -41,16 +41,29 @@ internal fun JSONObject?.phase() = stages[this?.optString("stage")] ?: "制定�
 
 @Composable
 internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject>,englishId:String,
-                      cards:List<JSONObject>,supported:Boolean,enabled:Boolean,open:(String?)->Unit) {
+                      cards:List<JSONObject>,decks:JSONObject?,notes:List<JSONObject>,draftCount:Int,tasks:()->Unit,supported:Boolean,enabled:Boolean,open:(String?)->Unit) {
     val focus=LocalFocusManager.current
+    var submitted by remember(query){mutableStateOf(false)}
+    fun search(){focus.clearFocus();submitted=true}
+    val details=mutableMapOf<String,List<String>>()
     val matches=(listOf(englishId)+courses.map{it.getString("id")}).distinct().filter { id ->
         val c=courses.find{it.getString("id")==id}
+        if(query.isNotBlank()){
+            val hits=buildList {
+                val deck=decks?.optJSONObject(id)
+                val words=deck?.optJSONArray("vocabulary")?.rows() ?: listOfNotNull(deck?.optJSONObject("card"))
+                words.forEach { add("单词 · "+it.optString("word")+"  "+it.optString("meaning")) }
+                cards.filter{it.textOrNull("goal_id")==id || id==englishId && it.textOrNull("goal_id")==null}.forEach{
+                    add("记忆卡 · "+it.optString("front")+"\n"+it.optString("back"))
+                }
+                notes.filter{it.optString("goal_id")==id}.forEach{add("第 "+it.optInt("version")+" 轮笔记 · "+it.optString("input"))}
+            }.filter{it.contains(query.trim(),true)}
+            if(hits.isNotEmpty()) details[id]=hits
+        }
         val texts=listOf(if(id==englishId)"英语学习 English" else "",c?.goal().orEmpty(),
             c?.optJSONObject("profile")?.optString("request").orEmpty(),
-            c?.steps()?.joinToString { it.optString("title")+it.optString("task") }.orEmpty(),
-            c?.optJSONArray("messages")?.rows()?.filter{it.optString("action")=="notes"}?.joinToString{it.optString("input")}.orEmpty(),
-            cards.filter{it.textOrNull("goal_id")==id || id==englishId && it.textOrNull("goal_id")==null}.joinToString{it.optString("front")+it.optString("back")})
-        texts.any{it.contains(query.trim(),true)}
+            c?.steps()?.joinToString { it.optString("title")+it.optString("task") }.orEmpty())
+        id in details || texts.any{it.contains(query.trim(),true)}
     }
     Row(verticalAlignment=Alignment.CenterVertically){
         OutlinedTextField(query,change,Modifier.weight(1f),singleLine=true,shape=Tile,placeholder={Text("搜索任务、卡片或笔记",color=Muted,fontSize=14.sp)},
@@ -58,15 +71,25 @@ internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject
             trailingIcon=if(query.isEmpty()) null else {{IconButton({change("")}){Glyph(R.drawable.ui_x,Muted,18,"清空")}}},
             colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=Stone,unfocusedBorderColor=Color.Transparent),
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-            keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}))
-        TextButton({focus.clearFocus(); if(query.isNotBlank() && matches.size==1) open(matches.first())}){Text("搜索",fontWeight=FontWeight.Bold)}
+            keyboardActions=KeyboardActions(onSearch={search()}))
+        TextButton(::search){Text("搜索",fontWeight=FontWeight.Bold)}
     }
     Row(verticalAlignment=Alignment.CenterVertically){
-        Text("知识库",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold)
+        Text(if(submitted)"搜索结果" else "知识库",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold)
         Text("${matches.size} 个空间",color=Muted,fontSize=13.sp)
     }
-    if(matches.isEmpty()) Text("没有匹配的任务",color=Muted)
-    val grid=matches.map<String,String?>{it}.toMutableList().apply{add(minOf(size,1),null)}
+    if(matches.isEmpty()) Text("没有匹配的任务、卡片或笔记",color=Muted)
+    if(query.isBlank() && draftCount>0) TextButton(tasks){Text("继续规划 · $draftCount 份草稿")}
+    details.forEach { (id,hits) ->
+        Panel {
+            TextButton({open(id)}){Text(if(id==englishId)"英语学习" else courses.first{it.getString("id")==id}.goal())}
+            hits.forEach{ hit ->
+                var expanded by remember(query,id,hit){mutableStateOf(false)}
+                Text(hit,Modifier.clickable {expanded=!expanded},maxLines=if(expanded)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
+            }
+        }
+    }
+    val grid=matches.map<String,String?>{it}.toMutableList().apply{if(query.isBlank())add(minOf(size,1),null)}
     grid.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)){
             pair.forEach { id ->
@@ -110,7 +133,6 @@ internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject
             if(pair.size==1) Spacer(Modifier.weight(1f))
         }
     }
-    if(!supported) Text("当前服务器尚未开通目标对话。",color=Muted)
 }
 
 @Composable
@@ -142,7 +164,7 @@ internal fun GoalOverview(accountId:String,c:JSONObject?,english:Boolean,due:Int
         }
     }
     if(supported){
-        var expanded by remember(c?.optString("id"),i) { mutableStateOf(false) }
+        var expanded by androidx.compose.runtime.saveable.rememberSaveable(c?.optString("id"),i) { mutableStateOf(false) }
         Surface(shape=Round,color=Stone,onClick={expanded=!expanded}){
             Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Row { Text("今日任务",Modifier.weight(1f),fontWeight=FontWeight.Bold)
@@ -300,7 +322,7 @@ private fun Outline(user:Account, course: JSONObject, changed:Boolean, enabled: 
 }
 
 @Composable
-internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,change:(List<JSONObject>)->Unit,drafts:MutableMap<String,String>,course:JSONObject?,english:Boolean,startOnMap:Boolean,busy:Boolean,enabled:Boolean,notice:String,
+internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,change:(List<JSONObject>)->Unit,drafts:MutableMap<String,String>,course:JSONObject?,english:Boolean,startOnMap:Boolean?,busy:Boolean,enabled:Boolean,notice:String,
                       reload:()->Unit,up:()->Unit,turn:(String,String,Int)->Unit,tool:(Screen)->Unit) {
     val messages=course?.getJSONArray("messages")?.rows().orEmpty()
     val stage=course?.optString("stage")?:"goal"
@@ -312,15 +334,16 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
             val action=row.optString("action")
             if(action=="draft") drafts.remove("start")?.let{drafts["answer"]=it}
             else if(row.optString("input")==drafts[action]?.trim()) drafts.remove(action)
+            else if(action=="ask" && row.optString("input")==drafts["answer"]?.trim()) drafts.remove("answer")
 
         }
     }
     var mode by remember(version){mutableStateOf(if(course==null) "start" else if(stage in listOf("map","done")) "ask" else "answer")}
     val draft = drafts[mode].orEmpty()
     var more by remember {mutableStateOf(false)}
-    val entry = remember { stage }
-    var outline by remember(stage){mutableStateOf(stage=="map" || (startOnMap && stage==entry))}
-    LaunchedEffect(version){if(messages.lastOrNull()?.optString("action")=="plan") outline=true}
+    val entryVersion=remember { version }
+    var outline by remember(stage){mutableStateOf(if(version==entryVersion) startOnMap ?: (stage=="map") else stage=="map")}
+    LaunchedEffect(version){if(version!=entryVersion && messages.lastOrNull()?.optString("action")=="plan") outline=true}
     val focus=LocalFocusManager.current
     fun submit(){
         val value=draft.trim()
@@ -353,7 +376,7 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
     }
     Column(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding().imePadding().padding(horizontal=16.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.heightIn(min=62.dp)){
-            IconButton(up,enabled=!busy){Glyph(R.drawable.ui_arrow_left,label="返回")}
+            IconButton(up){Glyph(R.drawable.ui_arrow_left,label="返回")}
             Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
                 Text(if(planning)"AI 课程顾问" else "学习助手",fontWeight=FontWeight.Bold,fontSize=17.sp)
                 Text(course?.goal()?:if(english)"英语学习" else "新建任务 · 先问后答",fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -375,7 +398,7 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
                     Surface(shape=Round,color=Ink){
                         Column(Modifier.fillMaxWidth().rings().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Badge("Grill me",true)
+                                Badge("目标访谈",true)
                                 Spacer(Modifier.weight(1f))
                                 Text(course.phase(),color=Silver,fontSize=13.sp)
                             }
