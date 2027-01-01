@@ -58,8 +58,18 @@ def profile(db, owner):
 
 def history(db, owner, offset, size):
     rows = db.execute(
-        """SELECT at,label,left(title,140) AS title FROM learner_activity
-        WHERE owner=%s ORDER BY at DESC,event_key DESC LIMIT %s OFFSET %s""",
+        """WITH page AS (
+             SELECT at,label,event_key,left(title,140) AS title FROM learner_activity
+             WHERE owner=%s ORDER BY at DESC,event_key DESC LIMIT %s OFFSET %s
+           )
+           SELECT p.at, CASE t.action WHEN 'lesson' THEN '专项微课'
+                 WHEN 'check' THEN '专项作答' WHEN 'defer' THEN '推迟专项'
+                 WHEN 'explain' THEN '专项追问'
+                 ELSE p.label END AS label, p.title
+           FROM page p LEFT JOIN course_turn t ON p.event_key LIKE 'course:%%'
+             AND t.goal_id=split_part(p.event_key,':',2)
+             AND t.version::text=split_part(p.event_key,':',3)
+           ORDER BY p.at DESC,p.event_key DESC""",
         (owner, size + 1, offset),
     ).fetchall()
     return {"items": rows[:size], "more": len(rows) > size}

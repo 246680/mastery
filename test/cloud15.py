@@ -25,7 +25,7 @@ with (
     assert c.post("auth/register", json=cred).status_code == 403
     assert (
         c.post(
-            "auth/register", headers={"X-Invite": "labOnlyP15"}, json=cred
+            "auth/register", headers={"X-Invite": os.environ["MASTERY_LAB_INVITE"]}, json=cred
         ).status_code
         == 201
     )

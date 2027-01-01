@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import secrets
@@ -20,6 +21,7 @@ import campus
 import courses
 import english
 import followup
+import handwriting
 import learner
 import lexicon
 import library
@@ -37,6 +39,14 @@ Text = Annotated[str, Field(min_length=1)]
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class PhotoUpload(handwriting.Request):
+    source: Literal["chat", "lesson"]
+
+
+class PhotoRemoval(Input):
+    id: str = Field(pattern="^[a-f0-9]{32}$")
 
 
 class Credentials(Input):
@@ -430,6 +440,94 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
 
         return perform(body, save, 200)
 
+    @api.post("/courses/photos")
+    def upload_photos(body: PhotoUpload, perform=write):
+        def save(db, owner):
+            row = db.execute(
+                """SELECT c.state ? 'lesson' AS lesson
+                FROM course c JOIN goal g ON g.id=c.goal_id
+                WHERE g.owner=%s AND c.goal_id=%s AND c.folder='open'
+                AND c.state->>'version'=%s""",
+                (owner, body.id, str(body.version)),
+            ).fetchone()
+            if not row or (body.source == "lesson" and not row["lesson"]):
+                raise Problem("STALE_VERSION")
+            try:
+                pages = [handwriting.clean_jpeg(image) for image in body.images]
+            except ValueError as exc:
+                raise Problem("INVALID_INPUT", 422) from exc
+            used = db.execute(
+                """SELECT coalesce(sum(octet_length(p.jpeg)),0) AS bytes
+                FROM course_photo p JOIN goal g ON p.goal_id=g.id WHERE g.owner=%s""",
+                (owner,),
+            ).fetchone()["bytes"]
+            if used + sum(map(len, pages)) > 100 * 1024 * 1024:
+                raise Problem("PHOTO_QUOTA", 413)
+            items = []
+            for page in pages:
+                item = db.execute(
+                    """INSERT INTO course_photo(id,goal_id,version,source,created,jpeg)
+                    VALUES (%s,%s,%s,%s,%s,%s) RETURNING id,source,version,created""",
+                    (uid(), body.id, body.version, body.source, clock(), page),
+                ).fetchone()
+                item["created"] = item["created"].isoformat()
+                items.append(item)
+            return {"photos": items}
+
+        return perform(body, save)
+
+    @api.get("/courses/photos/{id}")
+    def view_photo(id: str, db=database, owner=user):
+        row = db.execute(
+            """SELECT p.jpeg FROM course_photo p JOIN goal g ON p.goal_id=g.id
+            WHERE p.id=%s AND g.owner=%s""",
+            (id, owner),
+        ).fetchone()
+        if not row:
+            raise Problem("NOT_FOUND", 404)
+        return JSONResponse(
+            {"image": base64.b64encode(row["jpeg"]).decode()},
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @api.post("/courses/photos/remove")
+    def remove_photo(body: PhotoRemoval, perform=write):
+        def remove(db, owner):
+            if not db.execute(
+                """DELETE FROM course_photo p USING goal g
+                WHERE p.goal_id=g.id AND g.owner=%s AND p.id=%s""",
+                (owner, body.id),
+            ).rowcount:
+                raise Problem("NOT_FOUND", 404)
+            return {"id": body.id}
+
+        return perform(body, remove, 200)
+
+    @api.post("/courses/transcribe")
+    def transcribe(body: handwriting.Request, db=database, owner=user):
+        active = db.execute(
+            """SELECT 1 FROM course c JOIN goal g ON g.id=c.goal_id
+            WHERE g.owner=%s AND c.goal_id=%s AND c.folder='open'
+            AND c.state->>'version'=%s AND c.state ? 'lesson'""",
+            (owner, body.id, str(body.version)),
+        ).fetchone()
+        if not active:
+            raise Problem("STALE_VERSION")
+        if not handwriting.configured():
+            raise Problem("VISION_UNCONFIGURED", 503)
+        if not db.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtext('ocr'), hashtext(%s)) AS ok",
+            (owner,),
+        ).fetchone()["ok"]:
+            raise Problem("VISION_BUSY", 429)
+        try:
+            result = handwriting.transcribe(body.images)
+        except ValueError as exc:
+            raise Problem("INVALID_INPUT", 422) from exc
+        except handwriting.Unavailable as exc:
+            raise Problem("VISION_UNAVAILABLE", 503) from exc
+        return JSONResponse(result.model_dump(), headers={"Cache-Control": "no-store"})
+
     @api.post("/courses/turns")
     def course_turn(body: courses.Command, perform=write):
         def save(db, owner):
@@ -810,7 +908,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
                     owner,
                     body,
                     clock(),
-                    courses.snapshot(db, owner),
+                    courses.snapshot(db, owner, clock()),
                     session and session["goal_id"],
                 )
             except LookupError as exc:
@@ -821,7 +919,7 @@ def create_app(url, clock=utcnow, models=None, *, embedded_workers=True):
     @api.get("/study")
     def study(db=database, owner=user):
         session = active_session(db, owner)
-        states = courses.snapshot(db, owner)
+        states = courses.snapshot(db, owner, clock())
         cards = db.execute(
             """
             SELECT i.prompt, a.feedback, rs.due_at

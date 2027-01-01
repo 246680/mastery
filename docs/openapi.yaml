@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: 学有所成 · 学习与私人资料库
-  version: 1.20.0
+  version: 1.23.0
 servers:
 - url: /api/v1
 security:
@@ -498,6 +498,127 @@ paths:
         '401': {$ref: '#/components/responses/E401'}
         '409': {$ref: '#/components/responses/E409'}
         '422': {$ref: '#/components/responses/E422'}
+  /courses/photos:
+    post:
+      operationId: uploadCoursePhotos
+      summary: 保存本人课程照片，不调用模型，不推进课程
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, version, source, images]
+              properties:
+                id: {type: string, pattern: '^[a-zA-Z0-9-]{1,64}$'}
+                version: {type: integer, minimum: 0}
+                source: {enum: [chat, lesson], description: lesson 仅适用于未交的专项}
+                images:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: {type: string, contentEncoding: base64, contentMediaType: image/jpeg, minLength: 1, maxLength: 1400000, description: JPEG 每边 32 至 2048 像素}
+      responses:
+        '201':
+          description: 按提交顺序返回已保存照片的元数据
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photos]
+                properties:
+                  photos: {type: array, items: {$ref: '#/components/schemas/CoursePhoto'}}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '413': {description: 超出每人 100 MiB 课程照片存储额度}
+        '422': {$ref: '#/components/responses/E422'}
+  /courses/photos/{id}:
+    get:
+      operationId: viewCoursePhoto
+      summary: 按需查看本人照片，不允许缓存
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 已去除原始元数据的 JPEG
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [image]
+                properties:
+                  image: {type: string, contentEncoding: base64, contentMediaType: image/jpeg}
+        '401': {$ref: '#/components/responses/E401'}
+        '404': {$ref: '#/components/responses/E404'}
+  /courses/photos/remove:
+    post:
+      operationId: removeCoursePhoto
+      summary: 删除本人课程照片
+      parameters:
+      - $ref: '#/components/parameters/RequestKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id: {type: string, pattern: '^[a-f0-9]{32}$'}
+      responses:
+        '200':
+          description: 返回已删除的照片 ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string}
+        '401': {$ref: '#/components/responses/E401'}
+        '404': {$ref: '#/components/responses/E404'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+  /courses/transcribe:
+    post:
+      operationId: transcribeLesson
+      summary: 临时转录当前用户未交专项的手写解答，不保存图片或计分
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, version, images]
+              properties:
+                id: {type: string, pattern: '^[a-zA-Z0-9-]{1,64}$'}
+                version: {type: integer, minimum: 0}
+                images:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: {type: string, contentEncoding: base64, contentMediaType: image/jpeg, maxLength: 1400000, description: JPEG 每边 32 至 2048 像素，按页排序}
+      responses:
+        '200':
+          description: 由学生核对后再通过 check 提交
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, uncertain]
+                properties:
+                  text: {type: string, maxLength: 2500}
+                  uncertain: {type: boolean}
+        '401': {$ref: '#/components/responses/E401'}
+        '409': {$ref: '#/components/responses/E409'}
+        '422': {$ref: '#/components/responses/E422'}
+        '429': {description: 已有识别请求正在处理}
+        '503': {description: 视觉模型未配置、不可用或没有可辨认内容}
   /courses/turns:
     post:
       operationId: courseTurn
@@ -517,8 +638,8 @@ paths:
                 version: {type: integer, minimum: 0}
                 merge_into: {type: string, maxLength: 64, description: 首轮选择合并后保留草稿并归入已有主任务}
                 sources: {type: array, maxItems: 5, items: {$ref: '#/components/schemas/SourceRef'}, description: 明确选择的本人资料和版本，空数组取消引用}
-                action: {enum: [start, draft, plan, answer, ask, summary, notes, hint, edit, confirm, revisit]}
-                value: {type: string, maxLength: 2500, description: 支持自然语言描述，plan 表示直接生成地图，编辑任务限 500 字，确认地图用 practice 或 recall}
+                action: {enum: [start, draft, plan, answer, ask, summary, notes, hint, edit, confirm, revisit, lesson, check, defer, explain]}
+                value: {type: string, maxLength: 2500, description: 支持自然语言描述，plan 表示直接生成地图，编辑任务限 500 字，确认地图用 practice 或 recall，lesson 用 basic/review/target，check 为专项答案，defer 跳过至明天}
                 index: {type: integer, minimum: 0, maximum: 6, description: 编辑或补学的模块下标}
       responses:
         '200':
@@ -1200,6 +1321,14 @@ components:
         similarity: {type: number}
         lexical: {type: integer}
         score: {type: number}
+    CoursePhoto:
+      type: object
+      required: [id, source, version, created]
+      properties:
+        id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        source: {enum: [chat, lesson]}
+        version: {type: integer}
+        created: {type: string, format: date-time}
     Course:
       type: object
       required: [id, version, profile, stage, modules, index, messages, hints, prompt, track, errors]
@@ -1207,9 +1336,64 @@ components:
         id: {type: string}
         version: {type: integer}
         confirmed: {type: boolean}
+        vision_ready: {type: boolean, description: 后端是否已配置视觉模型，不代表识别服务在线}
+        photos: {type: array, items: {$ref: '#/components/schemas/CoursePhoto'}}
         folder: {enum: [open, archived, trash, merged]}
         merged_into: {type: [string, 'null']}
         suggestions: {type: array, items: {type: string}}
+        study_day: {type: string, format: date}
+        remaining_minutes: {type: integer, minimum: 0}
+        practice_log: {type: object, description: 最近一次专项日期、预计用时及通过次数}
+        agenda: {type: array, items: {type: string}, description: 当天可练知识点编号，按补强和复测排序}
+        assessment:
+          type: object
+          description: 最近一次专项批改。新题开始后清空，explain 可追问但不会改变成绩。
+          required: [question, response, correct, feedback, steps, mistake, due]
+          properties:
+            question: {type: string}
+            response: {type: string}
+            correct: {type: boolean}
+            feedback: {type: string}
+            mistake: {type: string}
+            due: {type: string, format: date}
+            steps:
+              type: array
+              items:
+                type: object
+                required: [correct, comment]
+                properties:
+                  correct: {type: boolean}
+                  comment: {type: string}
+        lesson:
+          type: object
+          required: [point, day, minutes, mode, concept, example, question]
+          properties:
+            point: {type: string}
+            day: {type: string, format: date}
+            minutes: {type: integer, minimum: 1}
+            mode: {enum: [basic, review, target]}
+            concept: {type: string}
+            example: {type: string}
+            question: {type: string}
+            kind: {enum: [text, work, numeric, choice], description: 旧题默认为 text，work 为过程题，numeric 提交指定单位的十进制数字，choice 提交选项字母}
+            options: {type: array, maxItems: 6, items: {type: string}}
+            unit: {type: string}
+        points:
+          type: array
+          maxItems: 21
+          items:
+            type: object
+            required: [id, module, title, criterion, ref, status, attempts, passed]
+            properties:
+              id: {type: string}
+              module: {type: integer, minimum: 1, maximum: 7}
+              title: {type: string}
+              criterion: {type: string}
+              ref: {type: integer, minimum: 0, description: 对应 references 的编号，0 表示未引用}
+              status: {enum: [待测, 需补强, 待复测, 已掌握]}
+              attempts: {type: integer, minimum: 0}
+              passed: {type: integer, minimum: 0}
+              due: {type: string, format: date}
         profile: {type: object, required: [goal], properties: {goal: {type: string}}}
         sources:
           type: array
@@ -1760,6 +1944,9 @@ components:
           - INVITE_REQUIRED
           - INVALID_INPUT
           - ITEM_RETIRED
+          - VISION_UNCONFIGURED
+          - VISION_BUSY
+          - VISION_UNAVAILABLE
         message:
           type: string
           minLength: 1

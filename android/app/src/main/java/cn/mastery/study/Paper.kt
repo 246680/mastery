@@ -1,5 +1,6 @@
 package cn.mastery.study
 
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -17,12 +18,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
-
-internal val Stone = Color(0xFFF4F5F7)
-internal val Tint = Color(0xFFFFF1E8)
-internal val Orange = Color(0xFFEA580C)
-internal val Silver = Color(0xFFA7ACB6)
-internal val Tile = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun Glyph(id:Int, color:Color=Ink, size:Int=21, label:String?=null) =
@@ -68,15 +63,25 @@ internal fun AuthField(title:String, hint:String, value:String, enabled:Boolean,
 }
 
 @Composable
-internal fun Tabs(screen:Screen,enabled:Boolean,open:(Screen)->Unit){
-    HorizontalDivider(color=Color(0xFFE3E5EA))
-    Row(Modifier.fillMaxWidth().height(60.dp)) {
-        for ((s,id,title) in listOf(Triple(Screen.Goals,R.drawable.ui_home,"首页"),Triple(Screen.Tasks,R.drawable.ui_list_check,"任务"),Triple(Screen.Chat,R.drawable.ui_message,"对话"))){
-            val color=if(screen==s || screen==Screen.Course && s==Screen.Tasks) Pine else Muted
-            Column(Modifier.weight(1f).fillMaxHeight().clickable(enabled=enabled){open(s)},
-                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                Glyph(id,color,22)
-                Text(title,color=color,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+internal fun Tabs(screen: Screen, open: (Screen) -> Unit) {
+    HorizontalDivider(color = Line)
+    Surface(color = Mist) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp)) {
+            for ((s, id, title) in listOf(
+                Triple(Screen.Goals, R.drawable.ui_home, "今日"),
+                Triple(Screen.Tasks, R.drawable.ui_book, "学习"),
+                Triple(Screen.Review, R.drawable.ui_repeat, "复习"),
+                Triple(Screen.Profile, R.drawable.ui_user, "我的")
+            )) {
+                val selected = screen == s
+                val color by androidx.compose.animation.animateColorAsState(if (selected) Pine else Muted, label = title)
+                Column(Modifier.weight(1f).selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { open(s) }
+                    .heightIn(min = 56.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(52.dp, 30.dp).background(if (selected) Tint else Color.Transparent, CircleShape),
+                        contentAlignment = Alignment.Center) { Glyph(id, color, 21) }
+                    Text(title, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

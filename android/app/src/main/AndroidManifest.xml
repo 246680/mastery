@@ -2,6 +2,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="${appTitle}" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/book">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.answers" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/answer_paths"/>
+        </provider>
         <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

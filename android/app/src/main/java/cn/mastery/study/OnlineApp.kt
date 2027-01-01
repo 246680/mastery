@@ -1,6 +1,6 @@
 package cn.mastery.study
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
@@ -133,43 +133,40 @@ private fun Login(store: StudyStore, host: String, expired: Boolean, demo: () ->
     }
 }
 
-internal enum class Screen { Tasks, Conversation, Goals, Profile, Course, Words, Chat, Plan, Home, Question, Result, Cards, Advisor, English, Campus, Memory, Library, Quiz, Maps, Week }
-
 @Composable
 private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Unit) {
     var data by remember { mutableStateOf(JSONObject()) }
     var mapSource by remember { mutableStateOf<JSONObject?>(null) }
-    var screen by remember { mutableStateOf(Screen.Goals) }
-    var profileParent by remember { mutableStateOf(Screen.Goals) }
-    var selectedGoal by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var listParent by remember { mutableStateOf(Screen.Goals) }
-    var toolGoal by remember { mutableStateOf("") }
-    var navigation by remember { mutableIntStateOf(0) }
-    val saved=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    var managing by remember { mutableStateOf<JSONObject?>(null) }
-    var toolParent by remember { mutableStateOf(Screen.Course) }
+    var taskTab by rememberSaveable { mutableIntStateOf(0) }
+    var rootQuery by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var streaming by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    fun sync(path: String? = null, body: JSONObject? = null, target: Screen = screen) {
-        if (busy) return
-        val origin=screen
-        val goalAtStart=selectedGoal
-        val routeVersion=navigation
-        busy = true
-        scope.launch {
+    var backgroundSync by remember { mutableStateOf<Job?>(null) }
+    fun refresh(path: String? = null, body: JSONObject? = null, automatic: Boolean = false,
+                after: (JSONObject) -> Unit = {}) {
+        val previous = backgroundSync
+        val silent = automatic && data.has("session")
+        if (busy || (silent && previous?.isActive == true)) return
+        if (!silent) busy = true
+        val job = scope.launch {
             try {
+                // A tap during a poll must still reach the server, in order.
+                previous?.join()
+                val displayed = data
                 val updated = withContext(Dispatchers.IO) {
-                    store.sync(user, path, body) { text -> scope.launch { streaming = text } }
+                    val result = store.sync(user, path, body) { text ->
+                        if (!silent) scope.launch { streaming = text }
+                    }
+                    if (silent && result.toString() == displayed.toString()) displayed else result
                 }
+                if (silent && busy) return@launch
                 data = updated
                 online = true
                 notice = ""
-                if(path!=null && origin==screen && goalAtStart==selectedGoal && navigation==routeVersion)
-                    screen = if (target == Screen.Question && !updated.has("question")) Screen.Home else target
+                after(updated)
             } catch (e: TurnError) {
                 notice = e.message ?: "请刷新后重试"
             } catch (e: ApiError) {
@@ -183,21 +180,52 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 online = false
                 notice = "响应不完整，请重新同步。"
             } finally {
-                streaming = ""
-                busy = false
+                if (!silent) {
+                    streaming = ""
+                    busy = false
+                }
             }
         }
+        if (silent) backgroundSync = job
     }
     LaunchedEffect(user) {
         data = JSONObject(withContext(Dispatchers.IO) { store.cached(user).snapshot })
-        sync()
+        refresh(automatic = true)
     }
-    LaunchedEffect(user, online, screen) {
-        while (true) {
-            delay(if (online) 30000 else 8000)
-            if (!online || screen in listOf(Screen.Home, Screen.Goals, Screen.Tasks, Screen.Course, Screen.Words)) sync()
+    if (!data.has("session")) {
+        Column(Modifier.safeDrawingPadding().fillMaxSize().padding(Gutter), verticalArrangement = Arrangement.spacedBy(Gap)) {
+            Heading("今日")
+            StudyNotice(notice, busy) { refresh() }
+            if (notice.isEmpty()) repeat(3) {
+                Spacer(Modifier.fillMaxWidth().height(if (it == 0) 162.dp else 84.dp).background(Stone, Tile))
+            }
         }
+        return
     }
+    StudyNavigation { nav, entry, screen, selectedGoal ->
+        fun go(next: Screen, id: String = selectedGoal) {
+            if (nav.currentBackStackEntry == entry) nav.open(next, id)
+        }
+        fun up() { if (nav.currentBackStackEntry == entry) nav.popBackStack() }
+        fun sync(path: String? = null, body: JSONObject? = null, target: Screen = screen) {
+            refresh(path, body) { result ->
+                if (nav.currentBackStackEntry == entry && target != screen) {
+                    val next = if (target == Screen.Question && !result.has("question")) Screen.Home else target
+                    nav.open(next, selectedGoal, replace = screen == Screen.Question)
+                }
+            }
+        }
+        LaunchedEffect(online, screen) {
+            while (true) {
+                delay(if (online) 30000 else 8000)
+                if (nav.currentBackStackEntry == entry &&
+                    (!online || screen in roots || screen in listOf(Screen.Home, Screen.Course, Screen.Words))) {
+                    refresh(automatic = true)
+                }
+            }
+        }
+        var managing by remember { mutableStateOf<JSONObject?>(null) }
+        var chooser by remember { mutableStateOf<Screen?>(null) }
     val englishId = data.optJSONObject("session")?.optString("goal_id").orEmpty()
     val isEnglish = selectedGoal == englishId
     val courses = data.optJSONArray("courses")?.rows().orEmpty().filter {
@@ -207,52 +235,49 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     val plans=data.optJSONArray("drafts")?.rows().orEmpty()
     val hidden=data.optJSONArray("shelved")?.rows().orEmpty()
     val course = (courses+plans).find { it.optString("id")==selectedGoal }
-    LaunchedEffect(screen,selectedGoal,course==null) {
-        if(screen==Screen.Course && course==null && !isEnglish) {
-            notice="任务已移出当前列表，请检查归档和回收站。"
-            screen=Screen.Tasks
+    if (screen !in roots && course == null && !isEnglish && screen != Screen.Chat) {
+        LaunchedEffect(Unit) {
+            if (nav.currentBackStackEntry == entry) {
+                notice = "课程已移出列表，可在学习页查看归档和回收站。"
+                nav.open(Screen.Tasks)
+            }
         }
+        return@StudyNavigation
     }
     val canChat = data.has("drafts")
     val deck=data.optJSONObject("word_decks")?.optJSONObject(selectedGoal)
-    fun openGoal(id:String?, parent:Screen=screen) {
-        navigation++
-        listParent=if(parent==Screen.Tasks) Screen.Tasks else Screen.Goals
-        selectedGoal=id ?: java.util.UUID.randomUUID().toString()
-        screen=if(id==null || plans.any{it.optString("id")==id}) Screen.Chat else Screen.Course
-        if(id!=null && !busy) sync()
+    fun openGoal(id: String?) {
+        val next = if (id == null || plans.any { it.optString("id") == id }) Screen.Chat else Screen.Course
+        go(next, id ?: java.util.UUID.randomUUID().toString())
     }
-    fun up() {
-        navigation++
-        screen = when(screen) {
-            Screen.Profile -> profileParent
-            Screen.Tasks, Screen.Goals -> Screen.Goals
-            Screen.Course -> listParent
-            Screen.Conversation, Screen.Chat, Screen.Plan -> if (courses.any{it.optString("id")==selectedGoal} || isEnglish) Screen.Course else listParent
-            Screen.Home -> Screen.Course
-            Screen.Question, Screen.Result, Screen.Cards, Screen.Advisor, Screen.Campus, Screen.Week, Screen.English -> Screen.Home
-            else -> if(toolGoal!=selectedGoal || (course==null && !isEnglish)) {
-                notice="原会话已失效，请从任务列表重新打开。"
-                Screen.Tasks
-            } else toolParent
+    fun tool(next: Screen) {
+        if (next == Screen.Maps) mapSource = null
+        go(next)
+    }
+    fun choose(next: Screen) {
+        val targets = if (next == Screen.Upload) courses + plans else courses
+        if (targets.isEmpty() && next == Screen.Ask) openGoal(null)
+        else if (targets.size == 1 && next == Screen.Ask) go(next, targets.first().getString("id"))
+        else chooser = next
+    }
+    chooser?.let { action ->
+        CoursePicker(if (action == Screen.Upload) courses + plans else courses, englishId, action, { chooser = null }) { id ->
+            chooser = null
+            if (id == null) openGoal(null) else go(action, id)
         }
     }
-    fun tool(next:Screen) {
-        if (busy) return
-        toolGoal=selectedGoal
-        toolParent=if(screen in listOf(Screen.Chat,Screen.Plan,Screen.Conversation)) Screen.Conversation else screen
-        mapSource=null
-        screen=next
-    }
-    BackHandler(screen != Screen.Goals) { up() }
-    val drafts=remember(selectedGoal){mutableStateMapOf<String,String>()}
-    var chosen by remember(selectedGoal) { mutableStateOf<List<JSONObject>?>(null) }
-    val selected=chosen ?: course?.optJSONArray("sources")?.rows().orEmpty()
+    val drafts = rememberSaveable(saver = draftSaver) { mutableStateMapOf<String, String>() }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected=chosen?.let { org.json.JSONArray(it).rows() } ?: course?.optJSONArray("sources")?.rows().orEmpty()
     var duplicate by remember(selectedGoal) { mutableStateOf<Pair<JSONObject,JSONObject>?>(null) }
     fun sendTurn(body:JSONObject) {
         val action=body.getString("action")
-        if(action=="draft") {toolParent=Screen.Conversation;toolGoal=selectedGoal}
-        sync("courses/turns",body,if(action=="draft") Screen.Library else Screen.Chat)
+        val next = when {
+            action == "draft" -> Screen.Library
+            action == "revisit" -> Screen.Chat
+            else -> screen
+        }
+        sync("courses/turns", body, next)
     }
     fun organize(row:JSONObject,action:String,target:String) {
         sync("courses/organize",JSONObject().put("id",row.getString("id")).put("version",row.getInt("version"))
@@ -268,7 +293,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
         AlertDialog(onDismissRequest={duplicate=null},title={Text("已有相似任务")},text={
             Column {
                 Text(existing.title())
-                TextButton({duplicate=null;openGoal(existing.getString("id"),Screen.Tasks)}){Text("继续已有任务")}
+                TextButton({duplicate=null;openGoal(existing.getString("id"))}){Text("继续已有任务")}
                 if(course!=null) TextButton({duplicate=null;managing=course}){Text("合并任务")}
                 else if(existing.optBoolean("confirmed")) {
                     Text("合并会把本次规划作为可恢复的草稿，保留在已有任务下。",color=Muted)
@@ -299,119 +324,109 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
     val cards = data.optJSONArray("mistakes")?.rows().orEmpty()
     val due = data.optJSONArray("due")?.rows().orEmpty()
     val reviewing = data.optBoolean("reviewing")
-    val detailScroll=remember(selectedGoal){androidx.compose.foundation.ScrollState(0)}
     val enabled = online && !busy
     val count = if (reviewing || question == null) 2 else if (question.getString("item_version_id") == "q1-v1") 0 else 1
-    val englishVersion = if (screen == Screen.English) data.optJSONObject("english")?.optInt("version") else null
     val campus = data.optJSONObject("campus")
     val allCards = data.optJSONArray("memory")?.rows().orEmpty()
     val memories = allCards.filter { it.textOrNull("goal_id")==selectedGoal || (isEnglish && it.textOrNull("goal_id")==null) }
     val ready = memories.count { it.getBoolean("due") }
     val mailVersion = if (screen == Screen.Campus) campus?.optInt("version") else null
-    var mailText by remember(user.id, campus?.optString("stage"), campus?.optJSONArray("editions")?.length()) {
+    var mailText by rememberSaveable(user.id, campus?.optString("stage"), campus?.optJSONArray("editions")?.length()) {
         mutableStateOf<String?>(null)
     }
-    fun openMail() { if (!busy) screen = Screen.Campus }
-    if (screen in listOf(Screen.Chat,Screen.Plan,Screen.Conversation)) {
-        key(selectedGoal) { GoalChat(user,selectedGoal,selected,{chosen=it},drafts,course,isEnglish,when(screen){Screen.Plan->true;Screen.Conversation->false;else->null},busy,enabled,notice,{ sync() },{ up() },::turn,::tool) }
-        return
+    fun openMail() { if (!busy) go(Screen.Campus) }
+    val notes = data.optJSONArray("notes")?.rows().orEmpty()
+    val avatar = data.optJSONObject("profile")?.textOrNull("avatar")
+    val canEdit = enabled && canChat
+    if (screen == Screen.Chat || screen == Screen.Ask) {
+        GoalChat(user,selectedGoal,selected,{ chosen = org.json.JSONArray(it).toString() },drafts,course,isEnglish,
+            screen == Screen.Ask,busy,enabled,notice,{ sync() },::up,::turn,::tool)
+        return@StudyNavigation
     }
-    if(screen==Screen.Profile) {
-        ProfilePage(user,data,enabled,busy,notice,::up,{sync()}, { profile ->
-            data=JSONObject(data.toString()).put("profile",profile)
-            sync()
-        },logout)
-        return
+    if (screen == Screen.Practice && course != null) {
+        PracticePage(user, course, enabled, busy, notice, ::turn, { sync() }, ::up)
+        return@StudyNavigation
     }
-    val avatar=data.optJSONObject("profile")?.textOrNull("avatar")
-    fun profile() {
-        profileParent=screen
-        screen=Screen.Profile
-    }
-    val tabbed=screen in listOf(Screen.Goals,Screen.Course,Screen.Tasks)
-    Column(Modifier.safeDrawingPadding().fillMaxSize()){
-    key(screen, selectedGoal, question?.optString("attempt_token"), englishVersion, mailVersion) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(if(screen==Screen.Course) detailScroll else rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if(screen==Screen.Goals) {
-                    Column(Modifier.weight(1f)){
+    Box(Modifier.fillMaxSize().imePadding()) {
+        when {
+            screen == Screen.Profile -> ProfilePage(user,data,enabled,busy,notice,::up,{sync()}, { profile ->
+                data=JSONObject(data.toString()).put("profile",profile)
+                sync()
+            },logout)
+            screen == Screen.Course -> CourseWorkspace(user,selectedGoal,course,isEnglish,ready,memories.size,canChat,
+                enabled,busy,notice,deck,notes.filter { it.optString("goal_id") == selectedGoal }, ::up,
+                { sync() }, { managing=course }, { if(isEnglish) openGoal(null) else go(Screen.Chat) },
+                ::turn, ::tool) { mapSource=it;go(Screen.Maps) }
+            else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=Gutter,vertical=12.dp),
+                verticalArrangement = Arrangement.spacedBy(Gap)) {
+            when (screen) {
+                Screen.Goals -> Row(verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         val date=java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("M 月 d 日 · E", java.util.Locale.CHINA))
-                        Text(date,color=Muted,fontSize=13.sp)
-                        Text("学有所成",fontSize=28.sp,fontWeight=FontWeight.Bold)
+                        Text(date, color=Muted, style=MaterialTheme.typography.bodyMedium)
+                        Text("今日", style=MaterialTheme.typography.headlineMedium)
                     }
-                    Badge("连续 ${data.optInt("streak")} 天",icon=R.drawable.ui_flame)
-                    ProfileButton(avatar,!busy,::profile)
-                } else if(screen==Screen.Course || screen==Screen.Tasks){
-                    TextButton({up()}){Glyph(R.drawable.ui_arrow_left);Text(if(screen==Screen.Course && listParent==Screen.Tasks)" 全部任务" else " 首页",color=Ink)}
-                    Spacer(Modifier.weight(1f))
-                    if(screen==Screen.Course && course!=null && canChat) TextButton({managing=course},enabled=enabled){Text("管理任务")}
-                } else {
-                    TextButton({ up() }) {
-                        val interviewing = screen == Screen.Advisor && data.optJSONObject("advisor")?.isNull("field") == false
-                        Text(when {
-                            screen==Screen.Course -> "‹  全部目标"
-                            screen == Screen.Question || interviewing -> "暂停学习"
-                            screen==Screen.Home -> "‹  英语学习"
-                            screen==Screen.Words -> "‹  返回任务"
-                            screen in listOf(Screen.Maps,Screen.Quiz,Screen.Memory,Screen.Library) -> when(toolParent){Screen.Conversation,Screen.Chat,Screen.Plan->"‹  返回对话";Screen.Home->"返回今日";else->"‹  返回"}
-                            else -> "返回今日"
-                        })
-                    }
-                    if(screen==Screen.Home) {
-                        Spacer(Modifier.weight(1f))
-                        ProfileButton(avatar,!busy,::profile)
-                    }
+                    Badge("连续 " + data.optInt("streak") + " 天",false,R.drawable.ui_flame)
+                    Spacer(Modifier.width(8.dp))
+                    ProfileButton(avatar,!busy) { go(Screen.Profile) }
                 }
+                Screen.Tasks -> Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("学习", Modifier.weight(1f), style=MaterialTheme.typography.headlineMedium)
+                    TextButton({choose(Screen.Upload)},enabled=enabled) { Text("上传资料") }
+                    Button({openGoal(null)},enabled=canEdit,shape=Control) { Text("新建课程") }
+                }
+                Screen.Review -> Text("复习",style=MaterialTheme.typography.headlineMedium)
+                else -> TextButton(::up) { Glyph(R.drawable.ui_arrow_left); Text(" 返回") }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            StudyNotice(notice,busy) { sync() }
             if (busy && streaming.isNotBlank()) Text(streaming, color = Pine)
-            if (notice.isNotEmpty()) {
-                Text(notice, color = Muted)
-                TextButton({ sync() }, enabled = !busy) { Text("重新同步") }
-            }
-            if (!data.has("session")) return@Column
-            if(!canChat) Text("请更新到 0.20.0 版后端，再使用规划草稿和任务管理。",color=Muted)
+            if(!canChat) Text("请更新服务以使用课程规划。", color=Muted)
             val advisor = data.optJSONObject("advisor")
             val english = data.optJSONObject("english")
             fun openEnglish() {
-                if (!busy) screen = Screen.English
+                if (!busy) go(Screen.English)
             }
             when (screen) {
-                Screen.Chat, Screen.Plan, Screen.Profile, Screen.Conversation -> Unit
-                Screen.Tasks -> TaskList(courses,plans,hidden,englishId,enabled && canChat,{openGoal(it)},{managing=it})
-                Screen.Goals -> GoalList(query,{ query=it },courses,englishId,allCards,data.optJSONObject("word_decks"),data.optJSONArray("notes")?.rows().orEmpty(),plans.size,{screen=Screen.Tasks},canChat,enabled) { id ->
-                    openGoal(id)
+                Screen.Ask, Screen.Chat, Screen.Practice, Screen.Profile, Screen.Course -> Unit
+                Screen.Tasks -> {
+                    GoalSearch(rootQuery, {rootQuery=it}, courses+plans, englishId, allCards,
+                        data.optJSONObject("word_decks"),notes,::openGoal)
+                    if (rootQuery.isBlank()) TaskList(courses,plans,hidden,englishId,canEdit,taskTab,{ taskTab = it },::openGoal,{managing=it})
                 }
-                Screen.Course -> saved.SaveableStateProvider(selectedGoal) {
-                    GoalOverview(user.id,course,isEnglish,ready,memories.size,canChat,enabled,
-                        { if(isEnglish) openGoal(null,listParent) else screen=Screen.Chat }, { screen=Screen.Plan }, deck,::tool)
+                Screen.Goals -> {
+                    TodayHub(data,courses,englishId,enabled,::go,{openGoal(null)},{choose(Screen.Upload)},{choose(Screen.Ask)})
+                    if(plans.isNotEmpty()) StudyRow("继续规划",plans.size.toString()+" 份课程草稿",R.drawable.ui_note) {
+                        rootQuery = ""
+                        taskTab = 1
+                        go(Screen.Tasks)
+                    }
                 }
-                Screen.Words -> WordPage(deck,isEnglish,enabled,{screen=Screen.Home}) { card, rating ->
+                Screen.Review -> ReviewHub(data,courses,englishId,enabled,::go)
+                Screen.Words -> WordPage(deck,isEnglish,enabled,{go(Screen.Home)}) { card, rating ->
                     sync("word-reviews",JSONObject().put("goal_id",selectedGoal)
                         .put("word",card.getString("word")).put("version",card.getInt("version")).put("rating",rating))
                 }
                 Screen.Week -> data.optJSONObject("week")?.let { WeekPage(it, enabled) { body -> sync("followup",body) } }
-                Screen.Quiz -> QuizPage(user, selectedGoal, enabled, data,{screen=Screen.Library}) { answer -> sync("quiz-attempts", answer) }
-                Screen.Library -> LibraryPage(user, selectedGoal) {
+                Screen.Quiz -> QuizPage(user, selectedGoal, enabled, data,{go(Screen.Library)}) { answer -> sync("quiz-attempts", answer) }
+                Screen.Library, Screen.Upload -> LibraryPage(user, selectedGoal, screen == Screen.Upload) {
                     mapSource = it
-                    screen = Screen.Maps
+                    go(Screen.Maps)
                 }
-                Screen.Maps -> MapsPage(user,selectedGoal,isEnglish, mapSource) { screen=Screen.Library }
-                Screen.Memory -> {
+                Screen.Maps -> MapsPage(user,selectedGoal,isEnglish, mapSource) { go(Screen.Library) }
+                Screen.Memory, Screen.Due -> {
                     memories.filter { it.optString("phase")=="learn" && !it.isNull("module") }.distinctBy { it.optInt("module") }.forEach {
                         val i=it.getInt("module")
                         OutlinedButton({ turn("revisit","",i) },enabled=enabled){ Text("回到模块 ${i+1} 补学") }
                     }
-                    MemoryPage(memories, enabled, { store.exportCards(user,selectedGoal,isEnglish) }) { sync("reviews", it) }
+                    MemoryPage(memories, enabled, screen == Screen.Due, { store.exportCards(user,selectedGoal,isEnglish) }) { sync("reviews", it) }
                 }
-                Screen.Campus -> if (campus != null) {
+                Screen.Campus -> if (campus != null) key(mailVersion) {
                     CampusMail(campus, enabled, mailText, { mailText = it }) { action, text, dimension, edition ->
                         sync("cases/campus/submissions", JSONObject().put("version", campus.getInt("version"))
                             .put("action", action).put("text", text).put("dimension", dimension).put("edition", edition))
                     }
                 }
-                Screen.English -> if (english != null) {
+                Screen.English -> if (english != null) key(english.optInt("version")) {
                     if (english.getString("stage") == "menu") {
                         TextButton({ tool(Screen.Quiz) }, enabled = enabled) { Text("练习已审核的材料题") }
                     }
@@ -429,12 +444,12 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                 }
                 Screen.Home -> {
                     data.optJSONObject("week")?.let { week ->
-                        Button({ screen = Screen.Week }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                        Button({ go(Screen.Week) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                             Text(if(week.optJSONObject("next") != null) "七日复测 · 有待答任务" else "七日复测")
                         }
                     }
                     if (advisor != null && (!canChat || BuildConfig.DEBUG || advisor.optInt("version")>0) && due.isEmpty()) {
-                        MapEntry(advisor) { if (!busy) screen = Screen.Advisor }
+                        MapEntry(advisor) { if (!busy) go(Screen.Advisor) }
                     }
                     val label = when {
                         reviewing -> "继续复测"
@@ -443,7 +458,7 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                         count == 0 && question.getInt("hint_level") == 0 -> "开始学习"
                         else -> "继续学习"
                     }
-                    Hero(count, label) { if (!busy) screen = Screen.Question }
+                    Hero(count, label) { if (!busy) go(Screen.Question) }
                     Button({ tool(Screen.Quiz) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                         Text("材料测验")
                     }
@@ -485,11 +500,11 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                                     .put("mode", "review").put("card_id", card.getString("card_id")), Screen.Question)
                             }, enabled = enabled) { Text("开始复测") }
                         }
-                        TextButton({ screen = Screen.Cards }) { Text("错因卡  ·  ${cards.size} 张") }
+                        TextButton({ go(Screen.Cards) }) { Text("错因卡  ·  ${cards.size} 张") }
                     }
-                    if (feedback != null) TextButton({ screen = Screen.Result }) { Text("查看上次反馈") }
+                    if (feedback != null) TextButton({ go(Screen.Result) }) { Text("查看上次反馈") }
                     if (advisor != null && (!canChat || BuildConfig.DEBUG || advisor.optInt("version")>0) && due.isNotEmpty()) {
-                        MapEntry(advisor) { if (!busy) screen = Screen.Advisor }
+                        MapEntry(advisor) { if (!busy) go(Screen.Advisor) }
                     }
                 }
                 Screen.Cards -> {
@@ -517,13 +532,13 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                         }, color = Muted)
                         stamp.reviewTime(feedback.textOrNull("due_at"))?.let { Text("下次复习  $it") }
                     }
-                    if (!feedback.getBoolean("correct")) TextButton({ screen = Screen.Cards }) { Text("查看错因卡") }
+                    if (!feedback.getBoolean("correct")) TextButton({ go(Screen.Cards) }) { Text("查看错因卡") }
                     Action(if (question == null) "完成练习" else "下一题") {
-                        screen = if (question == null) Screen.Home else Screen.Question
+                        if (question == null) up() else nav.open(Screen.Question, selectedGoal, replace=true)
                     }
                 }
                 Screen.Question -> if (question != null) {
-                    var selected by remember { mutableStateOf<String?>(null) }
+                    var selected by rememberSaveable(question.optString("attempt_token")) { mutableStateOf<String?>(null) }
                     fun command() = JSONObject().put("attempt_token", question.getString("attempt_token"))
                         .put("expected_version", question.getInt("version"))
                     Text(if (reviewing) "到期复测" else "今日练习    ${count + 1} / 2", color = Pine)
@@ -549,13 +564,8 @@ private fun Dashboard(store: StudyStore, user: Account, logout: (Boolean) -> Uni
                     }
                 }
             }
+            }
         }
-    }
-    if(tabbed && data.has("session")) Tabs(screen,true){ target ->
-        navigation++
-        if(target==Screen.Chat && !canChat) screen=Screen.Goals
-        else if(target==Screen.Chat && (course==null || isEnglish)) openGoal(null)
-        else screen=target
     }
     }
 }

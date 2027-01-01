@@ -1,6 +1,6 @@
 .env
 .env.*
-!.env.example
+!/.env.example
 deploy/wheels/
 deploy/local/
 backups/
@@ -20,6 +20,7 @@ deepseek.key
 *.key
 *.ppk
 *.pass
+*.invite
 *.kdbx
 id_rsa*
 id_ed25519*
@@ -30,7 +31,7 @@ local.properties
 /.codex/
 
 # Learner data, report exports and local databases
-/data/user/
+/data/
 /uploads/
 /exports/
 /private/
@@ -43,6 +44,13 @@ local.properties
 *.log
 *.log.*
 /*.docx
+# Local presentation work and generated deliverables
+/.opc-work/
+/.pitch-work/
+/OPC路演/
+/项目路演/
+/路演讲稿与答辩.md
+/*.pptx
 # Keep local study fixtures, screenshots and evaluation records private
 /docs/*
 !/docs/openapi.yaml

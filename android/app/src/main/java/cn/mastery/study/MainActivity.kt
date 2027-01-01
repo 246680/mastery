@@ -25,12 +25,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal val Pine = Color(0xFFC2410C)
-internal val Leaf = Color(0xFFFDBA74)
-internal val Ink = Color(0xFF111317)
-internal val Muted = Color(0xFF5B6170)
-internal val Mist = Color(0xFFFFFFFF)
-internal val Round = RoundedCornerShape(22.dp)
 internal val stamp = DateTimeFormatter.ofPattern("M 月 d 日  HH:mm").withZone(ZoneId.systemDefault())
 
 private fun Lesson.encode(): String {
@@ -67,7 +61,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("prototype", MODE_PRIVATE)
         val saved = prefs.getString("lesson", null)?.let(::decode) ?: Lesson()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Pine, background = Mist, surface = Mist, onSurface = Ink, onBackground = Ink)) {
+            StudyTheme {
                 var demo by remember { mutableStateOf(false) }
                 if (BuildConfig.DEBUG && demo) {
                     BackHandler { demo = false }
@@ -269,17 +263,17 @@ internal fun Hero(count: Int, label: String?, start: () -> Unit) {
 
 @Composable
 internal fun Heading(title: String) {
-    Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    Text(title, style = MaterialTheme.typography.headlineSmall)
 }
 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = Stone, shape = Round, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = Mist, border = BorderStroke(1.dp, Line), shape = Tile, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
 @Composable
 internal fun Action(label: String, click: () -> Unit) {
-    Button(onClick = click, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(label) }
+    PrimaryAction(label, click = click)
 }

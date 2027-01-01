@@ -46,7 +46,13 @@ internal fun request(
     val connection = URL("${endpoint(host)}/api/v1/$path").openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = if (BuildConfig.CLOUD_HOST.isEmpty()) 3000 else 12000
-        connection.readTimeout = if (path in listOf("courses/turns","reviews")) 165000 else if (path.startsWith("sources")) 45000 else 5000
+        connection.readTimeout = when {
+            path in listOf("courses/turns", "reviews") -> 165000
+            path == "courses/transcribe" -> 75000
+            path.startsWith("courses/photos") -> 45000
+            path.startsWith("sources") -> 45000
+            else -> 5000
+        }
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (invite.isNotEmpty()) connection.setRequestProperty("X-Invite", invite)

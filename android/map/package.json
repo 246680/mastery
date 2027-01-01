@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "esbuild": "0.25.12",
+    "katex": "0.16.47",
     "markmap-view": "0.18.12"
   }
 }

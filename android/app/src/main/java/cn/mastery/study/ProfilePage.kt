@@ -90,17 +90,16 @@ internal fun ProfilePage(
         }
     }
     BackHandler(history || saving) { if (!saving) history = false }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal=Gutter)) {
         Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton({ if(history) history=false else back() },enabled=!saving) {
+            if (history) IconButton({ if(history) history=false else back() },enabled=!saving) {
                 Glyph(R.drawable.ui_arrow_left,label="返回")
             }
-            Text(if(history) "学习记录" else "个人中心", Modifier.weight(1f),
-                fontWeight=FontWeight.Bold,fontSize=21.sp)
+            Text(if(history) "学习记录" else "我的", Modifier.weight(1f),
+                style=MaterialTheme.typography.headlineMedium)
             if(!history) TextButton({success="";refresh()},enabled=!busy && !saving) { Text("刷新") }
         }
-        if(busy || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(notice.isNotEmpty()) Text(notice,color=Muted)
+        StudyNotice(notice,busy || saving,refresh)
         if(success.isNotEmpty()) Text(success,color=Pine,fontSize=14.sp)
         if(history) {
             History(user, activity) { leave(true) }
@@ -153,7 +152,6 @@ internal fun ProfilePage(
 @Composable
 private fun Statistics(activity:JSONObject) {
     val week=activity.getJSONArray("week").rows()
-    val peak=week.maxOfOrNull { it.getInt("count") }?.coerceAtLeast(1) ?: 1
     Text("学习统计",fontSize=19.sp,fontWeight=FontWeight.Bold)
     Surface(color=Stone,shape=Round) {
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -166,21 +164,7 @@ private fun Statistics(activity:JSONObject) {
                 }
             }
             HorizontalDivider(color=Color(0xFFE3E5EA))
-            Text("近 7 天 · 共 ${week.sumOf { it.getInt("count") }} 条记录",fontSize=14.sp,fontWeight=FontWeight.SemiBold)
-            Row {
-                week.forEachIndexed { index, day ->
-                    val n=day.getInt("count")
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
-                        verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Text(n.toString(),fontSize=12.sp,color=if(n>0) Pine else Muted)
-                        Box(Modifier.height(42.dp),contentAlignment=Alignment.BottomCenter) {
-                            Box(Modifier.width(16.dp).height((if(n==0) 3 else 5+37*n/peak).dp)
-                                .background(if(n==0) Color(0xFFD9DCE3) else Orange,Tile))
-                        }
-                        Text(if(index==week.lastIndex)"今天" else day.getString("day").takeLast(2)+"日",fontSize=12.sp,color=Muted)
-                    }
-                }
-            }
+            WeekChart(week)
             Text("按北京时间统计，课程互动、练习和复习均计入。",fontSize=12.sp,color=Muted,lineHeight=18.sp)
         }
     }
@@ -313,4 +297,23 @@ private fun ProfileDialog(mode:Editor, nickname:String?, avatar:String?, serverE
                 }
             }
         },enabled=enabled && overflow.isEmpty() && (mode!=Editor.Identity || nicknameError(name).isEmpty())) {Text(if(mode==Editor.Logout)"确认退出" else "保存")}})
+}
+@Composable
+internal fun WeekChart(week: List<JSONObject>) {
+    val peak = week.maxOfOrNull { it.getInt("count") }?.coerceAtLeast(1) ?: 1
+    Text("近 7 天 · 共 ${week.sumOf { it.getInt("count") }} 条记录",fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+    Row {
+        week.forEachIndexed { index, day ->
+            val n=day.getInt("count")
+            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(n.toString(),fontSize=12.sp,color=if(n>0) Pine else Muted)
+                Box(Modifier.height(42.dp),contentAlignment=Alignment.BottomCenter) {
+                    Box(Modifier.width(16.dp).height((if(n==0) 3 else 5+37*n/peak).dp)
+                        .background(if(n==0) Color(0xFFD9DCE3) else Orange,Tile))
+                }
+                Text(if(index==week.lastIndex)"今天" else day.getString("day").takeLast(2)+"日",fontSize=12.sp,color=Muted)
+            }
+        }
+    }
 }

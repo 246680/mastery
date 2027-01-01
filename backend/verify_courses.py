@@ -1,13 +1,16 @@
 """Real temporary PostgreSQL with deterministic teaching replies."""
 
 import base64
+import os
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 
 import jsonschema
 import pgserver
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import courses
 from main import ROOT, create_app
@@ -335,11 +338,280 @@ def test(url):
                 not unused["references"]
                 and "未匹配章节" in unused["blueprint"]["resources"]
             )
+        previous_goal, goal = goal, uuid4().hex
+        act("start", "英语")
+        point = {
+            "module": 1,
+            "title": "实验条件",
+            "criterion": "描述小车质量",
+            "ref": 1,
+        }
+        with patch(
+            "courses.generate",
+            return_value=dict(fake("5至7", {}), references=[1], points=[point]),
+        ):
+            act("plan", sources=[src])
+        act("confirm", "practice")
+        with patch(
+            "courses.generate",
+            return_value={
+                "concept": "质量",
+                "example": "克和千克",
+                "question": "质量是多少？",
+            },
+        ) as generate:
+            sample = act("lesson", "basic")
+            assert "321" in generate.call_args.args[1]["material"]
+            assert "_excerpt" not in sample and sample["points"][0]["ref"] == 1
+        goal = previous_goal
         call(client, "sources", a, {"action": "delete", **src})
         act("confirm", "practice", 409)
         assert not act("plan", sources=[])["references"]
+
+        def daily_model(instruction, ctx):
+            if "5至7" in instruction:
+                return dict(
+                    fake(instruction, ctx),
+                    points=[
+                        {"module": 1, "title": "选择指标", "criterion": "解释指标含义"},
+                        {"module": 1, "title": "选择范围", "criterion": "说明统计范围"},
+                    ],
+                )
+            if "专项微课" in instruction:
+                return {
+                    "concept": "指标口径",
+                    "example": "比较两年销售额",
+                    "question": "在新情境下怎样选择指标？"
+                    if "更换题目情境" in instruction
+                    else f"练习{ctx['point']['attempts']}：如何选择指标？",
+                }
+            if "专项验收" in instruction:
+                return fake("达标标准评价", ctx)
+            return fake(instruction, ctx)
+
+        with patch("courses.generate", side_effect=daily_model):
+            act("lesson", "basic", 422)
+            plan = act("plan")
+            assert len(plan["points"]) == 6
+            course = act("confirm", "practice")
+            assert course["agenda"] == ["K001", "K002"]
+            act("check", "no", 422)
+            with patch("courses.generate", return_value={}):
+                act("lesson", "review", 503)
+            lesson = act("lesson", "basic")
+            assert lesson["lesson"]["point"] == "K001"
+            prompted = act("explain", "请提示一个思路")
+            assert prompted["lesson"] == lesson["lesson"]
+            assert (
+                prompted["points"] == lesson["points"]
+                and prompted["hints"] == lesson["hints"]
+            )
+            lesson = prompted
+            image = BytesIO()
+            Image.new("RGB", (100, 100), "white").save(
+                image, "JPEG", comment=b"private-test"
+            )
+            photo = base64.b64encode(image.getvalue()).decode()
+            data = {"id": goal, "version": lesson["version"], "images": [photo, photo]}
+            route = "courses/transcribe"
+            call(client, route, None, data, status=401)
+            _, outsider, _ = student(client, "photoOther")
+            upload = "courses/photos"
+            batch = dict(data, source="lesson")
+            call(client, upload, None, batch, status=401)
+            call(client, upload, outsider, batch, status=409)
+            call(client, upload, a, dict(batch, version=0), status=409)
+            call(client, upload, a, dict(batch, images=[photo, "bad"]), status=422)
+            call(client, upload, a, dict(batch, images=[photo] * 4), status=422)
+            key = uuid4().hex
+            with (
+                patch.dict(os.environ, MASTERY_VISION_KEY=""),
+                patch("handwriting.transcribe", side_effect=AssertionError),
+                patch("courses.generate", side_effect=AssertionError),
+            ):
+                sent = call(client, upload, a, batch, key=key, status=201)
+                assert sent == call(client, upload, a, batch, key=key, status=201)
+            assert len(sent["photos"]) == 2
+            current = next(r for r in read()["courses"] if r["id"] == goal)
+            assert current["photos"] == sent["photos"]
+            assert current["version"] == lesson["version"]
+            assert current["messages"] == lesson["messages"]
+            assert current["lesson"] == lesson["lesson"]
+            assert photo not in str(current)
+            for item in sent["photos"]:
+                path = upload + "/" + item["id"]
+                call(client, path, outsider, status=404)
+                saved = base64.b64decode(call(client, path, a)["image"])
+                assert b"private-test" not in saved
+                assert Image.open(BytesIO(saved)).size == (100, 100)
+                remove = {"id": item["id"]}
+                call(client, upload + "/remove", outsider, remove, status=404)
+                call(client, upload + "/remove", a, remove)
+                call(client, path, a, status=404)
+            assert not next(r for r in read()["courses"] if r["id"] == goal)["photos"]
+            call(client, route, outsider, data, status=409)
+            call(client, route, a, dict(data, version=0), status=409)
+            call(client, route, a, dict(data, images=[photo] * 4), status=422)
+            with patch.dict(os.environ, MASTERY_VISION_KEY=""):
+                call(client, route, a, data, status=503, error="VISION_UNCONFIGURED")
+            with (
+                patch.dict(
+                    os.environ,
+                    MASTERY_VISION_URL="https://vision.invalid/v1",
+                    MASTERY_VISION_KEY=uuid4().hex,
+                    MASTERY_VISION_MODEL="test",
+                ),
+                patch("handwriting.httpx.post") as post,
+            ):
+                call(client, route, a, dict(data, images=["abcd"]), status=422)
+                post.assert_not_called()
+                message = {"content": '{"text":"x = [?]", "uncertain":true}'}
+                post.return_value.raise_for_status.return_value.json.return_value = {
+                    "choices": [{"message": message}]
+                }
+                assert call(client, route, a, data) == {
+                    "text": "x = [?]",
+                    "uncertain": True,
+                }
+                parts = post.call_args.kwargs["json"]["messages"][1]["content"]
+                assert len(parts) == 3
+                assert b"private-test" not in base64.b64decode(
+                    parts[1]["image_url"]["url"].split(",")[1]
+                )
+                message["content"] = "{}"
+                call(client, route, a, data, status=503, error="VISION_UNAVAILABLE")
+            assert next(r for r in read()["courses"] if r["id"] == goal) == lesson
+            act("check", "x = [?]", 422)
+            act("lesson", "target", 422)
+            act("check", "我不会", 422)
+            assert act("summary")["points"][0]["attempts"] == 0
+            bad = act("check", "no")
+            assert not bad["assessment"]["correct"] and bad["assessment"]["mistake"]
+            batch["version"] = bad["version"]
+            call(client, upload, a, batch, status=409)
+            batch.update(source="chat", images=[photo])
+            attached = call(client, upload, a, batch, status=201)["photos"]
+            assert attached[0]["source"] == "chat"
+            assert (
+                next(r for r in read()["courses"] if r["id"] == goal)["photos"]
+                == attached
+            )
+            call(client, upload + "/remove", a, {"id": attached[0]["id"]})
+            again = act("explain", "哪里需要修正？")
+            assert again["assessment"] == bad["assessment"]
+            assert again["practice_log"] == bad["practice_log"]
+            assert bad["points"][0]["status"] == "需补强"
+            assert bad["agenda"][0] == "K001" and "lesson" not in bad
+            assert any(m["goal_id"] == goal for m in read()["memory"])
+            act("check", "yes", 422)
+            act("lesson", "review")
+            first = act("check", "yes")
+            assert (
+                first["agenda"] == ["K002"] and first["points"][0]["status"] == "待复测"
+            )
+            now += timedelta(days=1)
+            a = login()
+            assert act("lesson", "target")["lesson"]["point"] == "K001"
+            second = act("check", "yes")
+            assert second["points"][0]["status"] == "已掌握"
+            assert second["prompt"] == course["prompt"] and second["index"] == 0
+            _, fresh, _ = student(client, "dailyOther")
+            assert not read(fresh)["courses"]
+            call(
+                client,
+                "courses/turns",
+                fresh,
+                {
+                    "id": goal,
+                    "action": "lesson",
+                    "value": "basic",
+                    "version": second["version"],
+                },
+                status=409,
+            )
+            assert "今日专项" in act("summary")["messages"][-1]["reply"]
+            act("lesson", "basic")
+            skipped = act("defer")
+            assert skipped["points"][1]["attempts"] == 0 and not skipped["agenda"]
+            act("lesson", "basic", 422)
+            now += timedelta(days=1)
+            a = login()
+            resumed = act("lesson", "review")["lesson"]
+            assert resumed["point"] == "K002" and "新情境" in resumed["question"]
+            labels = {r["label"] for r in call(client, "profile/history", a)["items"]}
+            assert {"专项微课", "专项作答", "推迟专项"} <= labels
+        act("defer")
+        now += timedelta(days=1)
+        a = login()
+
+        def exercise(kind, question, **fields):
+            mock = dict(
+                concept="检验计算",
+                example="完整例题",
+                question=question,
+                kind=kind,
+                **fields,
+            )
+            with patch("courses.generate", return_value=mock):
+                current = act("lesson", "review")
+                assert "lesson_key" not in current
+                assert not {"answer", "solution", "tolerance"}.intersection(
+                    current["lesson"]
+                )
+                if kind == "choice":
+                    assert "私有解析" not in str(current)
+                    assert "B. 月球" in current["messages"][-1]["reply"]
+                return current["lesson"]
+
+        exercise(
+            "choice",
+            "下列哪项正确？",
+            options=["地球", "月球"],
+            answer="A",
+            solution=["私有解析"],
+        )
+        act("check", "C", 422)
+        with patch(
+            "courses.generate", side_effect=AssertionError("objective grader called AI")
+        ):
+            wrong = act("check", "B")
+            assert "已加入错卡" in wrong["messages"][-1]["reply"]
+        exercise(
+            "numeric",
+            "请估算重力加速度。",
+            unit="m/s²",
+            answer="9.8",
+            tolerance="0.01",
+            solution=["列式", "计算"],
+        )
+        act("check", "NaN", 422)
+        with patch(
+            "courses.generate", side_effect=AssertionError("objective grader called AI")
+        ):
+            right = act("check", "9.81")
+            assert "下次复测" in right["messages"][-1]["reply"]
+        now += timedelta(days=1)
+        a = login()
+        exercise("work", "请逐步证明结论。")
+        with patch(
+            "courses.generate", return_value={"correct": True, "feedback": "达标"}
+        ):
+            act("check", "证明如下", 503)
+        with patch(
+            "courses.generate",
+            return_value={
+                "correct": True,
+                "feedback": "达标",
+                "steps": [{"correct": True, "comment": "代入正确"}],
+            },
+        ):
+            scored = act("check", "证明如下")
+            assert "第1步 · 正确" in scored["messages"][-1]["reply"]
+            assert scored["assessment"]["steps"] == [
+                {"correct": True, "comment": "代入正确"}
+            ]
     print(
-        "PASS interviews, separate goals, owner, ask, map edit, 2 tracks, hints, retry, evidence, cards, relearning"
+        "PASS interviews, separate goals, owner, ask, map edit, 2 tracks, hints, retry, evidence, cards, relearning, daily lessons, spaced checks, deferral, photo transcription, choice, numeric and step feedback"
     )
 
 

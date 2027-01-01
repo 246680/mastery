@@ -6,6 +6,8 @@ plugins {
 
 val cloudHost = providers.gradleProperty("cloudHost").orNull ?: ""
 require(cloudHost.matches(Regex("[0-9.:]*")))
+val preview = providers.gradleProperty("localPreview").isPresent
+if (preview) require(cloudHost.isEmpty() && providers.gradleProperty("pilot").isPresent)
 val replaceStudio = providers.gradleProperty("replaceStudio").isPresent
 if (replaceStudio) require(cloudHost.isNotEmpty() && providers.gradleProperty("pilot").isPresent)
 android {
@@ -16,9 +18,13 @@ android {
         minSdk = 26
         targetSdk = 37
         buildConfigField("String", "CLOUD_HOST", "\"" + cloudHost + "\"")
-        manifestPlaceholders["appTitle"] = if (providers.gradleProperty("studio").isPresent) "学有所成·本地" else "学有所成"
-        versionCode = if (replaceStudio) 26 else 25
-        versionName = "0.20.0"
+        manifestPlaceholders["appTitle"] = when {
+            preview -> "学有所成·体验版"
+            providers.gradleProperty("studio").isPresent -> "学有所成·本地"
+            else -> "学有所成"
+        }
+        versionCode = if (replaceStudio) 32 else 31
+        versionName = "0.23.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
@@ -39,6 +45,7 @@ android {
         buildTypes.getByName("release") {
             signingConfig = pilotKey
             applicationIdSuffix = when {
+                preview -> ".preview.studio"
                 replaceStudio -> ".trial.studio"
                 cloudHost.isNotEmpty() -> if (providers.gradleProperty("cloudTest").isPresent) ".cloud.lab" else ".cloud"
                 providers.gradleProperty("studio").isPresent -> ".trial.studio"
@@ -49,13 +56,20 @@ android {
         }
         testBuildType = "release"
     } else if (providers.gradleProperty("integration").isPresent) {
-        sourceSets.getByName("androidTest").assets.srcDir("../../docs/P09")
-        sourceSets.getByName("androidTest").assets.srcDir("../../docs/P11/sample")
+        sourceSets.getByName("androidTest").assets.apply {
+            if (providers.gradleProperty("synthetic").isPresent) {
+                setSrcDirs(emptyList<String>())
+            } else {
+                srcDir("../../docs/P09")
+                srcDir("../../docs/P11/sample")
+            }
+        }
         buildTypes.getByName("debug") { applicationIdSuffix = ".integration" }
     }
 }
 
 dependencies {
+    implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.room:room-runtime:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("androidx.activity:activity-compose:1.13.0")

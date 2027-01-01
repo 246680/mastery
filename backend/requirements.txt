@@ -11,6 +11,7 @@ pypdf==6.6.0
 python-docx==1.2.0
 olefile==0.47
 reportlab==4.4.9
+pillow==13.0.0
 onnxruntime==1.23.2
 tokenizers==0.22.2
 numpy==2.3.5

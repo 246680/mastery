@@ -17,7 +17,7 @@ case "${1:-status}" in
     if [[ ! -f .env ]]; then
       cat >.env <<EOF
 DB_PASSWORD=$(openssl rand -hex 32)
-PILOT_TAG=0.19.0
+PILOT_TAG=0.23.0
 MASTERY_INVITE=$(openssl rand -hex 8)
 CLOUD_BIND=0.0.0.0
 DEEPSEEK_API_KEY=
@@ -27,15 +27,15 @@ EOF
     chmod 600 .env
     # Only public model assets must be readable by container UID 10001.
     chmod 755 backend/.dicts
-    grep -qx 'PILOT_TAG=0.19.0' .env || { echo "Unexpected .env, use a dedicated directory"; exit 1; }
+    grep -qx 'PILOT_TAG=0.23.0' .env || { echo "Unexpected .env, use a dedicated directory"; exit 1; }
     if [[ -f images.tar.gz ]]; then
       sha256sum -c offline.sha256
       docker image load -i images.tar.gz
     elif [[ -f deploy/local/reuse-images ]]; then
-      docker image inspect mastery-local:0.19.0 mastery-local:pg16-p15 mastery-local:nginx-p15 >/dev/null
+      docker image inspect mastery-local:0.23.0 mastery-local:pg16-p15 mastery-local:nginx-p15 >/dev/null
     else
       "${compose[@]}" build api
-      docker run --rm -v "$PWD/backend/.deps:/srv/backend/.deps" --user "$(id -u):$(id -g)" mastery-local:0.19.0 python -c 'import setup_tutor; setup_tutor.install(True); import runpy; runpy.run_module("fetch_encoder",run_name="__main__")'
+      docker run --rm -v "$PWD/backend/.deps:/srv/backend/.deps" --user "$(id -u):$(id -g)" mastery-local:0.23.0 python -c 'import setup_tutor; setup_tutor.install(True); import runpy; runpy.run_module("fetch_encoder",run_name="__main__")'
     fi
     chmod -R a+rX backend/.deps/761b726dd34fb83930e26aab4e9ac3899aa1fa78 backend/.deps/DeepTutor-1961fbe95a16f03c9e0b79834c4b9344454e42a0
     ;;

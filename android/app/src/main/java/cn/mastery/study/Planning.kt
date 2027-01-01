@@ -119,7 +119,8 @@ internal fun ToolSheet(close:()->Unit, choose:(String)->Unit) {
         Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState())){
             Heading("选一个工具")
             Spacer(Modifier.height(12.dp))
-            listOf(Triple("导图",R.drawable.ui_map,"用资料梳理知识脉络"),
+            listOf(Triple("照片",R.drawable.ui_paperclip,"拍照、选图或查看课程照片"),
+                Triple("导图",R.drawable.ui_map,"用资料梳理知识脉络"),
                 Triple("闪卡",R.drawable.ui_layers_intersect,"回忆错题，安排复习"),
                 Triple("测验",R.drawable.ui_clipboard_check,"练习已发布的材料题"),
                 Triple("学习总结",R.drawable.ui_note,"回顾进展和薄弱点"),

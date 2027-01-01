@@ -22,9 +22,8 @@ internal fun similarCourse(text:String, current:JSONObject?, courses:List<JSONOb
 
 @Composable
 internal fun TaskList(active:List<JSONObject>, drafts:List<JSONObject>, shelved:List<JSONObject>,
-                      starter:String,enabled:Boolean,open:(String?)->Unit,manage:(JSONObject)->Unit) {
-    Heading("全部任务")
-    Button({open(null)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("新建任务")}
+                      starter:String,enabled:Boolean,tab:Int,change:(Int)->Unit,open:(String?)->Unit,manage:(JSONObject)->Unit) {
+    SegmentBar(listOf("课程", "草稿 " + drafts.size, "已收纳"), tab, change)
     fun parent(row:JSONObject)=active.find{it.optString("id")==row.optString("merged_into")}
     @Composable fun entry(row:JSONObject,subtitle:String,canOpen:Boolean=true) {
         Panel {
@@ -48,17 +47,33 @@ internal fun TaskList(active:List<JSONObject>, drafts:List<JSONObject>, shelved:
             }
         }
     }
-    OutlinedButton({open(starter)},modifier=Modifier.fillMaxWidth()){Text("英语学习 · 基础练习")}
-    active.forEach { row ->
-        val match=similarCourse("",row,active)
-        entry(row,if(match!=null)"与「"+match.title()+"」相似，可在管理中合并" else row.phase())
-        shelved.filter{parent(it)==row}.forEach { entry(it,"已合并 · 恢复可单独继续",false) }
+    when (tab) {
+        0 -> {
+            active.forEach { row ->
+                val total = row.optJSONArray("modules")?.length() ?: 0
+                val done = row.optInt("index")
+                StudyRow(row.title(), row.phase() + " · " + done + " / " + total + " 个模块", R.drawable.ui_book,
+                    done.toFloat() / total.coerceAtLeast(1)) { open(row.getString("id")) }
+                similarCourse("",row,active)?.let { match ->
+                    TextButton({manage(row)},enabled=enabled) { Text("与「"+match.title()+"」相似，可合并") }
+                }
+            }
+            StudyRow("英语学习 · 基础练习", "单词闪卡、实战与七日复测", R.drawable.ui_layers_intersect) { open(starter) }
+            if (active.isEmpty()) EmptyPanel("创建自己的课程", "点右上角「新建课程」，输入目标或选用已有资料。")
+        }
+        1 -> {
+            if (drafts.isEmpty()) EmptyPanel("暂无草稿", "未确认学习地图的课程会保留在这里。")
+            drafts.forEach { entry(it,it.phase()) }
+        }
+        else -> {
+            if (shelved.isEmpty()) EmptyPanel("暂无收纳内容", "已合并、已归档和移到回收站的课程可在这里恢复。")
+            shelved.forEach { row ->
+                val status = parent(row)?.let { "已合并到「" + it.title() + "」" }
+                    ?: if (row.optString("folder") == "trash") "回收站" else "已归档"
+                entry(row,status,false)
+            }
+        }
     }
-    if(drafts.isNotEmpty()) Heading("规划草稿 · 未计入学习")
-    drafts.forEach { entry(it,it.phase()) }
-    val hidden=shelved.filter { parent(it)==null }
-    if(hidden.isNotEmpty()) Heading("归档和回收站")
-    hidden.forEach{entry(it,if(it.optString("folder")=="trash")"已删除" else "已归档",false)}
 }
 
 @Composable

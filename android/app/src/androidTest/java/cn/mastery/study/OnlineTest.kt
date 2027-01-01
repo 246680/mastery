@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.provider.MediaStore
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,13 +43,19 @@ class OnlineTest {
         fields[0].performTextInput(name)
         fields[1].performTextInput(secret)
         if (register) fields[2].performScrollTo().performTextInput(secret)
-        if (register && BuildConfig.CLOUD_HOST.isNotEmpty()) fields[3].performScrollTo().performTextInput("labOnlyP15")
+        if (register && BuildConfig.CLOUD_HOST.isNotEmpty()) {
+            val invite = requireNotNull(InstrumentationRegistry.getArguments().getString("labInvite")) {
+                "Cloud registration tests require the labInvite instrumentation argument"
+            }
+            fields[3].performScrollTo().performTextInput(invite)
+        }
         ui.onAllNodesWithText(if(register)"注册" else "登录").onLast().performScrollTo().performClick()
         if(training) openTraining()
     }
 
     private fun openTraining(){
-        tap("英语学习")
+        see("英语学习")
+        ui.onNodeWithText("英语学习").performScrollTo().performClick()
         tap("单词闪卡")
         tap("更多英语练习")
     }
@@ -151,13 +158,14 @@ class OnlineTest {
         tap("退出账号")
         tap("确认退出")
         login(username,false,false,"local-test-5678")
-        tap("英语学习")
+        see("英语学习")
+        ui.onNodeWithText("英语学习").performScrollTo().performClick()
         tap("单词闪卡")
         tap("查看释义")
         tap("记住了")
         see("已学 1")
-        tap("返回任务")
-        ui.onNodeWithText("首页").performClick()
+        tap("返回")
+        ui.onNodeWithContentDescription("返回").performClick()
         openProfile()
         see("小禾").assertExists()
         see("学习新词").assertExists()
@@ -173,7 +181,8 @@ class OnlineTest {
     @Test fun wordDeck() {
         prepareLogin()
         login("Words"+System.currentTimeMillis(),true,false)
-        tap("英语学习")
+        see("英语学习")
+        ui.onNodeWithText("英语学习").performScrollTo().performClick()
         tap("今日任务")
         see("下一步").assertExists()
         tap("收起")
@@ -188,7 +197,7 @@ class OnlineTest {
         tap("查看释义")
         tap("记住了")
         see("已学 2").assertExists()
-        tap("返回任务")
+        tap("返回")
         see("今日新词 3").assertExists()
         tap("单词闪卡")
         see("confirm").assertExists()
@@ -199,17 +208,94 @@ class OnlineTest {
             see("已学 ${it+3}").assertExists()
         }
         see("本轮已完成").assertExists()
-        tap("返回任务")
+        tap("返回")
         see("下次复习").assertExists()
-        ui.onNodeWithText("首页").performClick()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithText("学习").performClick()
         ui.onNode(hasSetTextAction()).performTextInput("DeLaY")
         ui.onNodeWithText("搜索").performClick()
         see("单词 · delay").assertExists()
-        ui.onNodeWithText("任务").performClick()
-        see("全部任务").assertExists()
+        ui.onNodeWithContentDescription("清空").performClick()
+        see("新建课程").assertExists()
         tap("英语学习 · 基础练习")
         tap("单词闪卡")
         see("下一批复习").assertExists()
+    }
+
+    @Test fun dailyPractice() {
+        Assume.assumeTrue(BuildConfig.APPLICATION_ID.endsWith(".integration"))
+        fun capture(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("p23Preview") != "yes") return
+            ui.waitForIdle()
+            val bmp = ui.onRoot().captureToImage().asAndroidBitmap()
+            java.io.File(ui.activity.filesDir, name + ".png").outputStream().use {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        prepareLogin()
+        login("Daily"+System.currentTimeMillis(),true,false)
+        tap("新建任务")
+        ui.onNode(hasSetTextAction()).performTextInput("学习两位数加法")
+        ui.onNodeWithContentDescription("发送").performClick()
+        see("直接生成地图").assertExists()
+        tap("直接生成地图")
+        see("K001").assertExists()
+        tap("确认地图，开始学习")
+        tap("今日专项")
+        fun waitForInput() {
+            ui.waitUntil(45000) { ui.onAllNodes(hasSetTextAction() and isEnabled()).fetchSemanticsNodes().size == 1 }
+            ui.waitForIdle()
+        }
+        fun click(text: String) {
+            val active = hasText(text) and hasClickAction() and isEnabled()
+            ui.waitUntil(25000) { ui.onAllNodes(active).fetchSemanticsNodes().size == 1 }
+            ui.onNode(active).performClick()
+            ui.waitForIdle()
+        }
+        waitForInput()
+        capture("practice")
+        ui.onNode(hasSetTextAction()).performScrollTo().performTextInput("99999")
+        ui.onNodeWithContentDescription("返回").performClick()
+        click("保留并返回")
+        see("学习助手")
+        ui.onNodeWithContentDescription("返回").performClick()
+        see("继续学习")
+        capture("today")
+        click("继续学习")
+        waitForInput()
+        ui.onNode(hasSetTextAction()).assertTextContains("99999")
+        click("提交专项")
+        see("已加入错卡")
+        capture("feedback")
+        click("再练一题")
+        waitForInput()
+        tap("今天跳过，不计成绩")
+        see("已跳过，明天可再练")
+        click("返回")
+        click("复习")
+        see("错题本")
+        click("知识点")
+        see("需补强")
+        capture("review")
+        click("我的")
+        see("学习统计")
+        click("学习")
+        see("新建课程")
+        capture("learn")
+        tap("学习两位数加法")
+        see("概览")
+        capture("course")
+        click("地图")
+        see("需补强 · 专项通过 0 / 1 次")
+        click("笔记")
+        see("还没有笔记")
+        click("资料")
+        see("私人资料库")
+        click("概览")
+        ui.onNodeWithContentDescription("返回").performClick()
+        see("新建课程")
+        click("今日")
+        see("新建任务")
     }
 
     @Test fun goalStudio() {
@@ -220,9 +306,9 @@ class OnlineTest {
         ui.onNodeWithContentDescription("发送").performClick()
         see("直接生成地图").assertExists()
         ui.onNodeWithContentDescription("返回").performClick()
-        see("1 个空间").assertExists()
+        see("继续规划").assertExists()
         tap("继续规划")
-        see("规划草稿").assertExists()
+        tap("草稿 1")
         tap("打开")
         tap("直接生成地图")
         ui.waitUntil(90000) { ui.onAllNodesWithText("导图就绪",substring=true).fetchSemanticsNodes().isNotEmpty() }
@@ -236,11 +322,11 @@ class OnlineTest {
         ui.onNodeWithContentDescription("打开工具菜单").performClick()
         tap("闪卡")
         see("还没有错卡").assertExists()
-        tap("返回对话")
+        tap("返回")
         ui.onNodeWithContentDescription("打开工具菜单").assertExists()
         ui.onNodeWithContentDescription("返回").performClick()
-        see("规划草稿").assertExists()
-        ui.onNodeWithText("首页").performClick()
+        see("草稿 1").assertExists()
+        ui.onNodeWithText("今日").performClick()
         openTraining()
         see("七日复测").assertExists()
         exitAccount()
@@ -258,14 +344,15 @@ class OnlineTest {
         upload("Campus.pdf", "application/pdf", "Where is orientation held?", "Room 305")
         upload("Update.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Friday workshop", "11:00")
         upload("Note.txt", "text/plain", "签到地点", "星光礼堂")
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
     @Test fun importSlides() {
         prepareLogin()
         login("Slides"+System.currentTimeMillis(), true, false)
-        tap("英语学习")
+        see("英语学习")
+        ui.onNodeWithText("英语学习").performScrollTo().performClick()
         tap("资料库")
         upload("Lesson.pptx", "application/octet-stream", "astronomy workshop", "Room 518")
         upload("Lesson.ppt", "application/vnd.ms-powerpoint", "夜间观测集合点", "星河广场")
@@ -278,7 +365,7 @@ class OnlineTest {
         tap("选资料")
         tap("导入新资料")
         upload("Lesson.pptx","application/octet-stream","astronomy workshop","Room 518")
-        tap("返回对话")
+        tap("返回")
         tap("选资料")
         tap("Lesson.pptx")
         tap("使用 1 份")
@@ -369,7 +456,7 @@ class OnlineTest {
         see("已生成错卡").assertExists()
         tap("定位讲义原段")
         see("原文定位").assertExists()
-        tap("返回今日")
+        tap("返回")
         tap("私人资料库")
         tap("思维导图 · Guide.txt")
         tap("独立复述")
@@ -408,7 +495,7 @@ class OnlineTest {
         see("节点 5 ·").assertExists()
         tap("定位原文 · 第 5 段")
         see("▶ Use effect").assertExists()
-        tap("返回今日")
+        tap("返回")
         tap("记忆卡 ·")
         tap("Guide.txt")
         tap("翻面查看")
@@ -445,7 +532,7 @@ class OnlineTest {
         see("复测答案").performTextInput("Room 305")
         tap("提交复测")
         see("实测正确").assertExists()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
@@ -485,7 +572,7 @@ class OnlineTest {
         tap("确认学习地图")
         see("已启用第 2 版").assertExists()
         see("1. Email basics").assertExists()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
@@ -531,7 +618,7 @@ class OnlineTest {
         see("英文拼写").performTextInput("affect")
         tap("提交拼写")
         see("本轮任务已完成").assertExists()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
@@ -566,7 +653,7 @@ class OnlineTest {
         see("质疑理由").performTextInput("Please check my wording.")
         tap("记录质疑")
         see("待人工复核").assertExists()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
@@ -586,7 +673,7 @@ class OnlineTest {
         tap("七日复测")
         tap("已知情，自愿参加")
         see("已参加。").assertExists()
-        tap("返回今日")
+        tap("返回")
         tap("开始学习")
         tap("影响")
         tap("提交答案")
@@ -598,7 +685,7 @@ class OnlineTest {
         tap("七日复测")
         see("等待开放").assertExists()
         ui.onNodeWithText("提交七日答案").assertDoesNotExist()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
     }
 
@@ -650,7 +737,7 @@ class OnlineTest {
         tap("错因卡  ·  1 张")
         see("原答  effect").assertExists()
         see("下次复习").assertExists()
-        tap("返回今日")
+        tap("返回")
         tap("私人资料库")
         see("Guide.txt · v1 · 可用").assertExists()
         ui.onNode(isToggleable() and hasAnySibling(hasText("Guide.txt · v1 · 可用"))).performClick()
@@ -684,7 +771,7 @@ class OnlineTest {
         see("暂无到期复习").assertExists()
         tap("错因卡  ·  1 张")
         see("原答  effect").assertExists()
-        tap("返回今日")
+        tap("返回")
         exitAccount()
         login("studentB", true)
         see("错因卡  ·  0 张").assertExists()

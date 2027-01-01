@@ -11,6 +11,8 @@ from langgraph.graph import END, START, StateGraph
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+import daily
+import handwriting
 import library
 from advisor import MapData, Models
 from memory import TEN
@@ -32,6 +34,10 @@ class Command(BaseModel):
         "notes",
         "edit",
         "revisit",
+        "lesson",
+        "explain",
+        "check",
+        "defer",
     ]
     value: str = Field(default="", max_length=2500, pattern=r"^[^\x00]*$")
     merge_into: str = Field(default="", max_length=64, pattern=r"^[a-zA-Z0-9-]*$")
@@ -109,6 +115,7 @@ class Blueprint(BaseModel):
 
 
 class Plan(MapData):
+    points: list[daily.Point] = Field(default_factory=list, max_length=21)
     word_groups: list[list[str]] = Field(default_factory=list, max_length=7)
     blueprint: Blueprint
     references: list[int] = Field(default_factory=list, max_length=10)
@@ -127,6 +134,15 @@ class Grade(BaseModel):
     feedback: str = Field(min_length=2, max_length=800)
     root: str = Field(default="", max_length=150)
     card: Card | None = None
+
+
+class Step(BaseModel):
+    correct: bool
+    comment: str = Field(min_length=2, max_length=240, pattern=r".*\S.*")
+
+
+class DailyGrade(Grade):
+    steps: list[Step] = Field(default_factory=list, max_length=8)
 
 
 class Flow(TypedDict, total=False):
@@ -413,6 +429,8 @@ def diagnose(flow):
         "首项prerequisite为0，后续指向前面一个模块编号（从1开始）。"
         "purpose为学习意义及与前项关联，pitfall是常见错误，task为独立小任务，evidence为可验证的达标标准。"
         "extra_prerequisites 只含早于本模块且与主先修不同的序号，没有就给空数组。"
+        "points 按模块拆成每模块1至3个可独立验收的具体知识点，module 从1开始，title 是知识点，criterion 是验收动作。"
+        "ref 只能填 references 已引用的片段编号，缺乏直接依据填0，禁止虚构。不要虚构分数目标。"
         "按JSON Schema输出：" + json.dumps(Plan.model_json_schema())
     )
     ctx = {
@@ -431,8 +449,9 @@ def diagnose(flow):
                 s["_materials"] and not plan.references and not plan.excluded.strip()
             ) or any(i < 1 or i > len(s["_materials"]) for i in plan.references):
                 raise Unavailable
+            daily.catalog(plan.model_dump()["modules"], plan.points, plan.references)
             break
-        except (Unavailable, ValidationError) as exc:
+        except (Unavailable, ValueError) as exc:
             if attempt:
                 raise Unavailable from exc
             instructions += "上次未获得有效的学习地图。请重新生成，检查所有字段和先修关系，保证 JSON 完整。"
@@ -464,6 +483,7 @@ def diagnose(flow):
             m["extra_prerequisites"] = [x for x in m["extra_prerequisites"] if x != i]
     s.update(
         modules=modules,
+        points=daily.catalog(modules, plan.points, plan.references),
         suggestions=list(dict.fromkeys(suggestions)),
         word_groups=[
             [w.lower() for w in group[:10] if re.fullmatch("[a-zA-Z]{2,40}", w)]
@@ -499,6 +519,12 @@ def assist(flow):
         directive = "仅根据提交的错题笔记和当前模块真实错误，聚类错因、标明推断和最先要补的基础，不视为作答。"
     elif c.action == "summary":
         evidence = s.get("results", [])
+        log = s.get("practice_log", {})
+        prefix = ""
+        if log.get("day") == s["_today"]:
+            prefix = f"今日专项 · 通过 {log['passed']} / {log['attempts']} 次，预计用时 {log['minutes']} 分钟。\n"
+            if not evidence:
+                return {"state": s, "reply": prefix.strip()}
         if not evidence:
             return {
                 "state": s,
@@ -512,7 +538,10 @@ def assist(flow):
             + r["input"][:55]
             for r in evidence[-6:]
         ]
-        return {"state": s, "reply": "最近作答记录" + chr(10) + chr(10).join(lines)}
+        return {
+            "state": s,
+            "reply": prefix + "最近作答记录" + chr(10) + chr(10).join(lines),
+        }
     elif s["stage"] in PROMPTS and HELP.search(c.value):
         directive = "学习者请求讲解。结合当前题目和达标标准解释思路、示范具体步骤，邀请重新尝试。不判分，不评价能力。"
         s["hints"] = 2
@@ -720,8 +749,181 @@ def next_step(flow):
     return {"state": s, "reply": flow["reply"] + "\n\n" + prompt}
 
 
+def assess_daily(point, lesson, key, value):
+    if lesson.get("kind") in ("choice", "numeric"):
+        ok, question, answer, steps = daily.objective(lesson, key, value)
+        feedback = (
+            "参考答案 · "
+            + answer
+            + "\n"
+            + "\n".join(f"{i}. {text}" for i, text in enumerate(steps, 1))
+        )
+        return Grade(
+            correct=ok,
+            feedback=feedback[:800],
+            root=""
+            if ok
+            else ("选项不符" if lesson["kind"] == "choice" else "数值超出允许误差"),
+            card=None if ok else Card(question=question, answer=answer, why=steps[-1]),
+        ), feedback
+    raw = generate(
+        "按专项验收标准评价独立练习，只判实际作答。feedback 解释依据并给出解法。"
+        "按学生原始推理顺序给出 steps（最多八步），每步 correct 和 comment，说明依据，定位首个错误并纠正。"
+        "work 必须逐步评价，缺少必要过程也要指出，不能编造学生步骤。公式使用 $...$。"
+        "错误时 root 写具体错因，card 给简短问答错卡；正确时 card 为 null。"
+        "只按此 schema 返回：" + json.dumps(DailyGrade.model_json_schema()),
+        {"point": point, "lesson": lesson, "submission": value},
+    )
+    try:
+        grade = DailyGrade.model_validate(raw, strict=True)
+    except ValidationError as exc:
+        raise Unavailable from exc
+    if lesson.get("kind") == "work" and not grade.steps:
+        raise Unavailable
+    if grade.correct and any(not step.correct for step in grade.steps):
+        raise Unavailable
+    lines = [
+        f"第{i}步 · {'正确' if step.correct else '需修正'}  {step.comment}"
+        for i, step in enumerate(grade.steps, 1)
+    ]
+    return grade, "\n".join([*lines, grade.feedback])
+
+
+def specialty(flow):
+    s, c = flow["state"], flow["cmd"]
+    if s["stage"] not in (*PROMPTS, "done"):
+        raise ValueError
+    today = s["_today"]
+    if "points" not in s:
+        s["points"] = daily.catalog(s["modules"])
+    pending = s.get("lesson")
+    if c.action == "explain":
+        result = s.get("assessment")
+        if not pending and not result:
+            raise ValueError
+        instruction = (
+            "只根据专项题解释一个关键思路。不能暗示选项、给出答案或完整推导，也不要判分。"
+            if pending
+            else "根据刚才的专项题和批改结果解释用户的疑问，不改变原有评分。"
+        )
+        return {
+            "state": s,
+            "reply": text(
+                instruction, {"exercise": pending or result, "input": c.value}
+            ),
+        }
+    if c.action == "lesson":
+        queue = daily.agenda(s, today)
+        if pending or not queue or c.value not in ("basic", "review", "target"):
+            raise ValueError
+        point = queue[0]
+        module = s["modules"][point["module"] - 1]
+        budget = s["profile"].get("minutes") or 30
+        minutes = min(
+            15, module["minutes"], max(1, budget // 2), daily.remaining(s, today)
+        )
+        ctx = {
+            "profile": s["profile"],
+            "point": point,
+            "module": module,
+            "minutes": minutes,
+            "material": s.get("_excerpt", ""),
+            "previous": point.get("previous", ""),
+        }
+        instruction = daily.instruction(c.value)
+        for _ in range(2):
+            try:
+                lesson = daily.Lesson.model_validate(generate(instruction, ctx))
+                if lesson.question != point.get("previous"):
+                    break
+            except ValidationError:
+                pass
+            instruction += (
+                "上次格式有误或与前题相同。请更换题目情境，并检查题型字段与长度。"
+            )
+        else:
+            raise Unavailable
+        s.pop("assessment", None)
+        public, s["lesson_key"] = lesson.split()
+        s["lesson"] = dict(
+            point=point["id"],
+            day=today,
+            mode=c.value,
+            minutes=minutes,
+            **public,
+        )
+        reply = (
+            f"{point['id']} · {point['title']} · {minutes} 分钟\n\n"
+            f"要点\n{lesson.concept}\n\n例题\n{lesson.example}\n\n独立练习\n{daily.prompt(public)}"
+        )
+        return {"state": s, "reply": reply}
+    if not pending:
+        raise ValueError
+    point = next(p for p in s["points"] if p["id"] == pending["point"])
+    if c.action == "defer":
+        s.pop("lesson_key", None)
+        point["deferred"] = today
+        point["previous"] = s.pop("lesson")["question"]
+        return {
+            "state": s,
+            "reply": f"{point['id']} 已跳过，明天可再练。未计入专项成绩。",
+        }
+    if "[?]" in c.value or HELP.fullmatch(c.value.rstrip("。？！!?")):
+        raise ValueError
+    grade, feedback = assess_daily(point, pending, s.pop("lesson_key", None), c.value)
+    result = {}
+    if not grade.correct:
+        if (
+            not grade.root.strip()
+            or not grade.card
+            or not all(v.strip() for v in grade.card.model_dump().values())
+        ):
+            raise Unavailable
+        result["card"] = grade.card
+        result["module"] = point["module"] - 1
+        s["errors"].append(
+            {
+                "module": point["module"],
+                "stage": "check",
+                "point": point["id"],
+                "root": grade.root,
+            }
+        )
+    if s.get("practice_log", {}).get("day") != today:
+        s["practice_log"] = {"day": today, "minutes": 0, "passed": 0, "attempts": 0}
+    log = s["practice_log"]
+    log["minutes"] += pending["minutes"]
+    log["attempts"] += 1
+    log["passed"] += int(grade.correct)
+    daily.record(point, today, grade.correct, grade.root)
+    s["assessment"] = {
+        "question": daily.prompt(pending),
+        "response": c.value,
+        "correct": grade.correct,
+        "steps": [step.model_dump() for step in getattr(grade, "steps", [])],
+        "feedback": grade.feedback if isinstance(grade, DailyGrade) else feedback,
+        "mistake": grade.root if not grade.correct else "",
+        "due": point["due"],
+    }
+    point["previous"] = s.pop("lesson")["question"]
+    queue = daily.agenda(s, today)
+    follow = ("下一项 · " + queue[0]["title"]) if queue else "今日专项已完成"
+    detail = (
+        f"下次复测 · {point['due']}"
+        if grade.correct
+        else f"错因 · {grade.root}，已加入错卡"
+    )
+    return dict(
+        result,
+        state=s,
+        reply=f"{point['id']} · {point['status']}\n{feedback}\n{detail}\n{follow}",
+    )
+
+
 def route(f):
     c, s = f["cmd"], f["state"]
+    if c.action in ("lesson", "check", "defer", "explain"):
+        return "specialty"
     if c.action in ("ask", "summary", "notes", "hint"):
         return "assist"
     if c.action in ("confirm", "edit", "revisit"):
@@ -739,20 +941,38 @@ def route(f):
 
 def build():
     g = StateGraph(Flow)
-    for fn in (diagnose, assist, prepare, assess, next_step):
+    for fn in (diagnose, assist, prepare, assess, next_step, specialty):
         g.add_node(fn.__name__, fn)
         g.add_edge(fn.__name__, "next_step" if fn == assess else END)
-    g.add_conditional_edges(START, route, ["diagnose", "assist", "prepare", "assess"])
+    g.add_conditional_edges(
+        START, route, ["diagnose", "assist", "prepare", "assess", "specialty"]
+    )
     return g.compile()
 
 
 GRAPH = build()
 
 
-def snapshot(db, owner):
+def study_day(now):
+    return str(now.astimezone(timezone(timedelta(hours=8))).date())
+
+
+def snapshot(db, owner, now):
+    # Keep attachments out of the model context and the normal course turn log.
+    photos = {}
+    for photo in db.execute(
+        """SELECT p.goal_id,p.id,p.source,p.version,p.created
+        FROM course_photo p JOIN goal g ON g.id=p.goal_id
+        WHERE g.owner=%s ORDER BY p.seq""",
+        (owner,),
+    ):
+        photo["created"] = photo["created"].isoformat()
+        photos.setdefault(photo.pop("goal_id"), []).append(photo)
     return [
         dict(
-            r["state"],
+            daily.overview(r["state"], study_day(now)),
+            photos=photos.get(r["goal_id"], []),
+            vision_ready=handwriting.configured(),
             id=r["goal_id"],
             folder=r["folder"],
             merged_into=r["merged_into"],
@@ -760,7 +980,7 @@ def snapshot(db, owner):
         )
         for r in db.execute(
             """SELECT c.goal_id,c.folder,c.merged_into,t.goal_id IS NOT NULL AS confirmed,
-              c.state - 'attempts' - 'results' AS state FROM course c JOIN goal g ON g.id=c.goal_id
+              c.state - 'attempts' - 'results' - 'lesson_key' AS state FROM course c JOIN goal g ON g.id=c.goal_id
               LEFT JOIN course_task t ON t.goal_id=c.goal_id WHERE g.owner=%s ORDER BY changed DESC""",
             (owner,),
         )
@@ -823,7 +1043,10 @@ def planning_sources(db, owner, refs, query):
 
 
 def submit(db, owner, c, now):
-    if c.action not in ("hint", "summary", "revisit", "plan", "draft") and not c.value:
+    if (
+        c.action not in ("hint", "summary", "revisit", "plan", "draft", "defer")
+        and not c.value
+    ):
         raise ValueError
     if c.merge_into and c.action != "start":
         raise ValueError
@@ -865,7 +1088,7 @@ def submit(db, owner, c, now):
     if stage in PROMPTS and c.action == "answer" and HELP.search(c.value):
         c = c.model_copy(update={"action": "ask"})
     i = state["index"]
-    state["_today"] = str(now.astimezone(timezone(timedelta(hours=8))).date())
+    state["_today"] = study_day(now)
     state["_materials"] = []
     if (stage in INTERVIEW or stage == "map") and c.action in (
         "start",
@@ -902,10 +1125,24 @@ def submit(db, owner, c, now):
         if stage != "map" or c.action == "plan":
             state["sources"] = files
         state["_materials"] = materials
+    if c.action == "lesson" and state.get("points"):
+        queue = daily.agenda(state, state["_today"])
+        ref = queue[0]["ref"] if queue else 0
+        if ref:
+            source = next(x for x in state["references"] if x["ref"] == ref)
+            row = db.execute(
+                """SELECT p.body FROM passage p JOIN source s ON s.id=p.source_id
+                AND s.version=p.version AND s.owner=p.owner
+                WHERE p.owner=%s AND p.source_id=%s AND p.version=%s AND p.position=%s""",
+                (owner, source["source_id"], source["version"], source["position"]),
+            ).fetchone()
+            if row:
+                state["_excerpt"] = row["body"]
     f = GRAPH.invoke({"state": state, "cmd": c})
     s = f["state"]
     s.pop("_materials", None)
     s.pop("_today", None)
+    s.pop("_excerpt", None)
     if stage in INTERVIEW and c.action in ("start", "answer", "plan"):
         db.execute(
             "UPDATE goal SET title=%s,daily_minutes=COALESCE(%s,daily_minutes) WHERE id=%s",
@@ -914,6 +1151,8 @@ def submit(db, owner, c, now):
     v = c.version + 1
     s["version"] = v
     labels = {
+        "lesson": "开始今日专项",
+        "defer": "今天跳过这项",
         "draft": "导入规划资料",
         "plan": "按现在的信息生成学习地图",
         "summary": "总结当前学习",
@@ -958,6 +1197,7 @@ def submit(db, owner, c, now):
             ),
         )
     if card := f.get("card"):
+        i = f.get("module", i)
         mid = db.execute(
             """INSERT INTO memory(owner,topic,front,back,source,quiz,answers,due_at)
           VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",

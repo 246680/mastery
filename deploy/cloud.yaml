@@ -38,6 +38,9 @@ services:
     environment:
       <<: *small
       MASTERY_MODELS: '${MASTERY_MODELS:-[]}'
+      MASTERY_VISION_URL: ${MASTERY_VISION_URL:-}
+      MASTERY_VISION_MODEL: ${MASTERY_VISION_MODEL:-}
+      MASTERY_VISION_KEY: ${MASTERY_VISION_KEY:-}
     mem_limit: 300m
     logging: *logs
   worker:

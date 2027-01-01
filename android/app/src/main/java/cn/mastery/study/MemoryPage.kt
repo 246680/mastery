@@ -14,7 +14,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, export: () -> String, send: (JSONObject) -> Unit) {
+fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, startDue: Boolean, export: () -> String, send: (JSONObject) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
@@ -29,7 +29,9 @@ fun MemoryPage(cards: List<JSONObject>, enabled: Boolean, export: () -> String, 
             } catch (e: Exception) { "保存失败，请检查连接和文件权限。" }
         }
     }
-    var selected by remember { mutableStateOf("") }
+    var selected by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (startDue) cards.firstOrNull { it.optBoolean("due") }?.optString("id").orEmpty() else "")
+    }
     val card = cards.find { it.getString("id") == selected }
     val zone = ZoneId.systemDefault()
     val date = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(zone)

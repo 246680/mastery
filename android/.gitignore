@@ -5,3 +5,10 @@ local.properties
 .idea/
 *.iml
 map/node_modules/
+# Built by map/build.mjs from the locked npm dependencies
+/app/src/main/assets/map.js
+/app/src/main/assets/map-licenses.txt
+/app/src/main/assets/math.html
+# Local document fixtures for instrumented upload tests
+/app/src/androidTest/assets/*.ppt
+/app/src/androidTest/assets/*.pptx

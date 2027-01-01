@@ -1,6 +1,7 @@
 package cn.mastery.study
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -40,11 +41,10 @@ private val stages = mapOf("interview" to "一起规划","clarify" to "明确目
 internal fun JSONObject?.phase() = stages[this?.optString("stage")] ?: "制定计划"
 
 @Composable
-internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject>,englishId:String,
-                      cards:List<JSONObject>,decks:JSONObject?,notes:List<JSONObject>,draftCount:Int,tasks:()->Unit,supported:Boolean,enabled:Boolean,open:(String?)->Unit) {
+internal fun GoalSearch(query:String,change:(String)->Unit,courses:List<JSONObject>,englishId:String,
+                      cards:List<JSONObject>,decks:JSONObject?,notes:List<JSONObject>,open:(String?)->Unit) {
     val focus=LocalFocusManager.current
-    var submitted by remember(query){mutableStateOf(false)}
-    fun search(){focus.clearFocus();submitted=true}
+    fun search(){focus.clearFocus()}
     val details=mutableMapOf<String,List<String>>()
     val matches=(listOf(englishId)+courses.map{it.getString("id")}).distinct().filter { id ->
         val c=courses.find{it.getString("id")==id}
@@ -66,7 +66,7 @@ internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject
         id in details || texts.any{it.contains(query.trim(),true)}
     }
     Row(verticalAlignment=Alignment.CenterVertically){
-        OutlinedTextField(query,change,Modifier.weight(1f),singleLine=true,shape=Tile,placeholder={Text("搜索任务、卡片或笔记",color=Muted,fontSize=14.sp)},
+        OutlinedTextField(query,change,Modifier.weight(1f),singleLine=true,shape=Tile,placeholder={Text("搜索课程、卡片或笔记",color=Muted,fontSize=14.sp)},
             leadingIcon={Glyph(R.drawable.ui_search,Muted,18)},
             trailingIcon=if(query.isEmpty()) null else {{IconButton({change("")}){Glyph(R.drawable.ui_x,Muted,18,"清空")}}},
             colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=Stone,unfocusedBorderColor=Color.Transparent),
@@ -74,63 +74,15 @@ internal fun GoalList(query:String,change:(String)->Unit,courses:List<JSONObject
             keyboardActions=KeyboardActions(onSearch={search()}))
         TextButton(::search){Text("搜索",fontWeight=FontWeight.Bold)}
     }
-    Row(verticalAlignment=Alignment.CenterVertically){
-        Text(if(submitted)"搜索结果" else "知识库",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold)
-        Text("${matches.size} 个空间",color=Muted,fontSize=13.sp)
-    }
-    if(matches.isEmpty()) Text("没有匹配的任务、卡片或笔记",color=Muted)
-    if(query.isBlank() && draftCount>0) TextButton(tasks){Text("继续规划 · $draftCount 份草稿")}
-    details.forEach { (id,hits) ->
-        Panel {
-            TextButton({open(id)}){Text(if(id==englishId)"英语学习" else courses.first{it.getString("id")==id}.goal())}
-            hits.forEach{ hit ->
-                var expanded by remember(query,id,hit){mutableStateOf(false)}
-                Text(hit,Modifier.clickable {expanded=!expanded},maxLines=if(expanded)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
-            }
-        }
-    }
-    val grid=matches.map<String,String?>{it}.toMutableList().apply{if(query.isBlank())add(minOf(size,1),null)}
-    grid.chunked(2).forEach { pair ->
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            pair.forEach { id ->
-                val c=courses.find{it.getString("id")==id}
-                val english=id==englishId
-                val new=id==null
-                val total=c?.steps()?.size?:0
-                val done=c?.optInt("index")?:0
-                val progress=if(total==0)0 else done*100/total
-                val title=when{english->"英语学习";new->"新建任务";else->c?.goal().orEmpty()}
-                val subtitle=when{new->"先回答几个问题，再排学习路线";english->c?.goal()?:"和 AI 制定英语学习计划";else->c?.steps()?.getOrNull(done)?.optString("title")?:c.phase()}
-                val accent=if(english)Leaf else if(new)Pine else Muted
-                Surface(onClick={open(id)},enabled=!new || enabled&&supported,shape=Round,
-                    color=if(english) Ink else if(new) Tint else Stone,
-                    modifier=Modifier.weight(1f).fillMaxHeight().heightIn(min=190.dp)){
-                    Column((if(english) Modifier.rings() else Modifier).padding(16.dp)){
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            Box(Modifier.size(36.dp).background(if(english)Color.White.copy(.1f) else if(new)Pine else Color(0xFFE3EFF8),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
-                                if(new) Glyph(R.drawable.ui_plus,Color.White)
-                                else Text(if(english)"Aa" else title.take(1),color=if(english) Color.White else Color(0xFF0369A1),fontWeight=FontWeight.Bold)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Text(when{new->"AI 课程顾问";c==null->"未开始";total==0->"规划中";done==total->"已完成";else->"● 进行中"},fontSize=12.sp,color=accent)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(title,color=if(english)Color.White else Ink,fontWeight=FontWeight.Bold,fontSize=19.sp,lineHeight=24.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        Text(subtitle,color=if(english)Silver else Muted,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        Spacer(Modifier.weight(1f))
-                        Row(Modifier.padding(top=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            if(new || !english && total==0) {
-                                Text(if(new)"开始规划" else "继续规划",color=accent,fontWeight=FontWeight.Bold,fontSize=13.sp)
-                                Glyph(R.drawable.ui_arrow_right,accent,16)
-                            } else {
-                                LinearProgressIndicator(progress={progress/100f},modifier=Modifier.weight(1f).height(5.dp),color=Orange,trackColor=if(english)Color.White.copy(.18f) else Color.LightGray)
-                                Text("$progress%",color=if(english)Color.White else Ink,fontWeight=FontWeight.Bold,fontSize=14.sp)
-                            }
-                        }
-                    }
-                }
-            }
-            if(pair.size==1) Spacer(Modifier.weight(1f))
+    if (query.isBlank()) return
+    if (matches.isEmpty()) EmptyPanel("没有匹配结果", "换一个课程名、单词或笔记关键词。")
+    matches.forEach { id ->
+        val row = courses.find { it.getString("id") == id }
+        StudyRow(row?.goal() ?: "英语学习", row?.phase() ?: "英语基础练习", R.drawable.ui_book) { open(id) }
+        details[id]?.forEach { hit ->
+            var expanded by remember(query,id,hit) { mutableStateOf(false) }
+            Text(hit, Modifier.clickable { expanded = !expanded }.padding(8.dp), maxLines = if(expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis, color = Muted)
         }
     }
 }
@@ -143,19 +95,16 @@ internal fun GoalOverview(accountId:String,c:JSONObject?,english:Boolean,due:Int
     val current=modules.getOrNull(i)
     val blueprint=c?.optJSONObject("blueprint")
     val pct=if(modules.isEmpty())0 else 100*i/modules.size
-    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Text("任务目标",color=Muted,fontSize=13.sp)
-        Text(c?.goal()?:if(english)"英语学习" else "新建任务",fontSize=27.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold)
-        Text(blueprint?.optString("schedule")?:c.phase(),color=Muted,fontSize=14.sp)
-    }
-    Surface(shape=Round,color=Stone){
+    if (c?.has("agenda") == true) DailyProgress(c) { tool(Screen.Practice) }
+    if (english) PrimaryAction("英语基础练习",enabled) { tool(Screen.Home) }
+    if (modules.isNotEmpty()) Surface(shape=Round,color=Stone){
         Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(pct.toString(),fontSize=44.sp,fontWeight=FontWeight.Bold)
                 Text(" %",color=Muted,fontSize=20.sp)
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment=Alignment.End){
-                    Row { Glyph(R.drawable.ui_clipboard_check,Muted,17); Text(" 任务进度",color=Muted,fontSize=13.sp) }
+                    Row { Glyph(R.drawable.ui_clipboard_check,Muted,17); Text(" 课程进度",color=Muted,fontSize=13.sp) }
                     Text(if(modules.isEmpty())"尚未生成地图" else "完成 $i / ${modules.size} 个模块",fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
             }
@@ -225,10 +174,10 @@ internal fun GoalOverview(accountId:String,c:JSONObject?,english:Boolean,due:Int
                     Text("  学习助手",Modifier.weight(1f),color=Silver,fontSize=13.sp)
                     Badge(if(c==null)"开始规划" else "接着上次",true)
                 }
-                Text(if(c==null)"和 AI 制定计划" else "继续 · "+c.phase(),color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
-                Text(c?.optString("prompt")?:"先问清楚，再排路线。",color=Silver,maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp)
+                Text(if(c==null)"创建英语课程" else "继续 · "+c.phase(),color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
+                Text(c?.optString("prompt")?:"从一个学习目标开始",color=Silver,maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp)
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("打开学习助手",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=Color.White)
+                    Text(if(c==null)"新建课程" else "打开学习助手",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=Color.White)
                     Box(Modifier.size(36.dp).background(Orange,CircleShape),contentAlignment=Alignment.Center){Glyph(R.drawable.ui_arrow_right,Color.White)}
                 }
             }
@@ -249,14 +198,14 @@ internal fun GoalOverview(accountId:String,c:JSONObject?,english:Boolean,due:Int
 
 }
 @Composable
-private fun Outline(user:Account, course: JSONObject, changed:Boolean, enabled: Boolean, turn: (String, String, Int) -> Unit) {
+internal fun Outline(user:Account, course: JSONObject, changed:Boolean, enabled: Boolean, turn: (String, String, Int) -> Unit) {
     val draft = course.getString("stage") == "map"
     val modules = course.steps()
     val done = course.getInt("index")
     val scroll = rememberScrollState()
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 180.dp.roundToPx() }
     val scope = rememberCoroutineScope()
-    var selected by remember { mutableIntStateOf(done.coerceAtMost(modules.lastIndex)) }
+    var selected by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(done.coerceAtMost(modules.lastIndex)) }
     var recall by remember { mutableStateOf(course.optString("track") == "recall") }
     val tasks = remember { mutableStateMapOf<Int, String>() }
     val pending = tasks.keys.filter { tasks[it] != modules[it].getString("task") }
@@ -296,6 +245,7 @@ private fun Outline(user:Account, course: JSONObject, changed:Boolean, enabled: 
             Text("意义 · " + m.getString("purpose"))
             Text("易错点 · " + m.getString("pitfall"))
             Text("达标标准 · " + m.getString("evidence"))
+            KnowledgeList(course,selected+1)
             if (draft) {
                 OutlinedTextField(task, { tasks[selected] = it.take(500) }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth(), label = { Text("独立任务") })
@@ -322,7 +272,7 @@ private fun Outline(user:Account, course: JSONObject, changed:Boolean, enabled: 
 }
 
 @Composable
-internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,change:(List<JSONObject>)->Unit,drafts:MutableMap<String,String>,course:JSONObject?,english:Boolean,startOnMap:Boolean?,busy:Boolean,enabled:Boolean,notice:String,
+internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,change:(List<JSONObject>)->Unit,drafts:MutableMap<String,String>,course:JSONObject?,english:Boolean,askFirst:Boolean,busy:Boolean,enabled:Boolean,notice:String,
                       reload:()->Unit,up:()->Unit,turn:(String,String,Int)->Unit,tool:(Screen)->Unit) {
     val messages=course?.getJSONArray("messages")?.rows().orEmpty()
     val stage=course?.optString("stage")?:"goal"
@@ -332,17 +282,39 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
     LaunchedEffect(version) {
         messages.lastOrNull()?.let { row ->
             val action=row.optString("action")
-            if(action=="draft") drafts.remove("start")?.let{drafts["answer"]=it}
+            if(action=="start") drafts.remove("start")
+            else if(action=="draft") drafts.remove("start")?.let{drafts["answer"]=it}
             else if(row.optString("input")==drafts[action]?.trim()) drafts.remove(action)
             else if(action=="ask" && row.optString("input")==drafts["answer"]?.trim()) drafts.remove("answer")
 
         }
     }
-    var mode by remember(version){mutableStateOf(if(course==null) "start" else if(stage in listOf("map","done")) "ask" else "answer")}
+    var mode by androidx.compose.runtime.saveable.rememberSaveable(version){mutableStateOf(if(course==null) "start" else if(askFirst || stage in listOf("map","done")) "ask" else "answer")}
     val draft = drafts[mode].orEmpty()
     var more by remember {mutableStateOf(false)}
+    var photos by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (photos && course != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { photos = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.fillMaxSize(), color = Mist) {
+                Column(Modifier.safeDrawingPadding().padding(horizontal = Gutter)) {
+                    Row(Modifier.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ photos = false }) { Glyph(R.drawable.ui_arrow_left, label = "返回聊天") }
+                        Text("课程照片", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = Gap),
+                        verticalArrangement = Arrangement.spacedBy(Gap)) {
+                        Text("每次最多上传 3 张。照片仅保存在当前课程，AI 不会读取或批改。", color = Muted)
+                        AnswerPhotos(user, course, enabled, {}, reload)
+                    }
+                }
+            }
+        }
+    }
     val entryVersion=remember { version }
-    var outline by remember(stage){mutableStateOf(if(version==entryVersion) startOnMap ?: (stage=="map") else stage=="map")}
+    var outline by androidx.compose.runtime.saveable.rememberSaveable(stage){mutableStateOf(stage=="map")}
     LaunchedEffect(version){if(version!=entryVersion && messages.lastOrNull()?.optString("action")=="plan") outline=true}
     val focus=LocalFocusManager.current
     fun submit(){
@@ -352,9 +324,9 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
             turn(mode,value,0)
         }
     }
-    val resume=messages.lastOrNull()?.optString("action") in listOf("ask","notes","hint","summary","revisit")
+    val resume=messages.lastOrNull()?.optString("action") in listOf("ask","notes","hint","summary","revisit","lesson","check","defer")
     LaunchedEffect(version,outline){
-        if(!outline && messages.isNotEmpty()) list.scrollToItem(messages.size*2-1 + if(course?.steps()?.isEmpty()==true || stage=="map")1 else 0)
+        if(!outline && messages.isNotEmpty() && (list.firstVisibleItemIndex==0 || version!=entryVersion)) list.scrollToItem(messages.size*2-1 + if(course?.steps()?.isEmpty()==true || stage=="map")1 else 0)
     }
     BackHandler(more || outline && stage!="map"){more=false;outline=false}
     val planning = course==null || course.steps().isEmpty() || stage=="map"
@@ -366,6 +338,7 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
     if(more) ToolSheet({more=false}) { label->
         more=false
         when(label){
+            "照片"->photos=true
             "导入"->upload()
             "导图"->tool(Screen.Maps)
             "闪卡"->tool(Screen.Memory)
@@ -379,8 +352,10 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
             IconButton(up){Glyph(R.drawable.ui_arrow_left,label="返回")}
             Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
                 Text(if(planning)"AI 课程顾问" else "学习助手",fontWeight=FontWeight.Bold,fontSize=17.sp)
-                Text(course?.goal()?:if(english)"英语学习" else "新建任务 · 先问后答",fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(course?.goal()?:if(english)"英语学习" else "新建课程",fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
+            if(course?.has("agenda")==true)
+                TextButton({tool(Screen.Practice)}) { Text(if(course.has("lesson")) "继续专项" else "今日专项") }
             if(!course?.steps().isNullOrEmpty()) TextButton({outline=!outline}){Text(if(outline)"对话" else "地图")}
             else Box(Modifier.size(36.dp).background(Ink,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){Glyph(R.drawable.ui_brain,Leaf)}
         }
@@ -404,7 +379,7 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
                             }
                             Text("先问清楚，再排路线。",color=Color.White,fontWeight=FontWeight.Bold,fontSize=20.sp)
                             Text(course?.optJSONObject("profile")?.optString("brief")?.takeIf{it.isNotBlank()}
-                                ?: "说说你想做成的事，也可以选一份讲义，让我结合内容一起规划。",
+                                ?: "写下目标，可补充基础、截止时间和每天可用时间。",
                                 color=Silver,fontSize=14.sp,lineHeight=21.sp,maxLines=4,overflow=TextOverflow.Ellipsis)
                         }
                     }
@@ -432,7 +407,7 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
                         Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
                             AiMark()
                             Surface(shape=RoundedCornerShape(6.dp,18.dp,18.dp,18.dp),color=Stone,modifier=Modifier.padding(end=12.dp)){
-                                Text(row.getString("reply"),modifier=Modifier.padding(15.dp),lineHeight=24.sp)
+                                AssistantReply(row.getString("reply"))
                             }
                         }
                     }
@@ -442,11 +417,15 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
             }
             HorizontalDivider(color=Stone)
             if(planning){
-                Row(verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
                     TextButton({picker=true},enabled=enabled) {
                         Glyph(R.drawable.ui_paperclip,Pine,17)
                         Text(if(selected.isEmpty())"选资料" else "已选 ${selected.size} 份")
                     }
+                    if(course==null && draft.isNotBlank()) TextButton({
+                        focus.clearFocus()
+                        turn("start",draft.trim()+"，请直接生成学习地图",0)
+                    }, enabled = enabled && draft.length < 2480) { Text("直接生成地图") }
                     if(course!=null && stage!="goal"){
                         if(stage!="map")TextButton({mode=if(mode=="answer")"ask" else "answer"},enabled=!busy){
                             Text(if(mode=="answer")"向 AI 提问" else "返回作答")
@@ -468,6 +447,11 @@ internal fun GoalChat(user:Account,goalId:String,selected:List<JSONObject>,chang
             if(mode=="notes" && stage in listOf("map","done")) TextButton({mode="ask"}){Text("返回提问")}
             Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 IconButton({focus.clearFocus(); if(course==null) picker=true else more=true},enabled=enabled,modifier=Modifier.size(44.dp).background(Stone,CircleShape)){Glyph(R.drawable.ui_plus,label="打开工具菜单")}
+                if (course != null) TextButton({ focus.clearFocus(); photos = true }, enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    val count = course.optJSONArray("photos")?.length() ?: 0
+                    Text(if (count > 0) "照片 $count" else "照片")
+                }
                 OutlinedTextField(draft,{drafts[mode]=it.take(2500)},modifier=Modifier.weight(1f),
                     enabled=!busy,shape=RoundedCornerShape(24.dp),maxLines=4,
                     colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=Color.Transparent,unfocusedContainerColor=Stone),

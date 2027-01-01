@@ -65,13 +65,13 @@ private fun JSONObject.locator(): String {
 }
 
 @Composable
-fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
+fun LibraryPage(user: Account, goal: String, startUpload: Boolean = false, openMap: (JSONObject) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var files by remember { mutableStateOf(emptyList<JSONObject>()) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<JSONObject?>(null) }
     var original by remember { mutableStateOf<JSONObject?>(null) }
     var replacing by remember { mutableStateOf<JSONObject?>(null) }
@@ -185,8 +185,15 @@ fun LibraryPage(user: Account, goal: String, openMap: (JSONObject) -> Unit) {
                 change(if(old==null)"upload" else "replace",old,uri)
             }){Text("确认上传")}})
     }
-    LaunchedEffect(user.id) {
+    var launched by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(user.id, goal) {
         runTask("读取资料") { refresh() }
+    }
+    LaunchedEffect(startUpload, idle, files, error) {
+        if (startUpload && idle && !launched && error.isBlank()) {
+            launched = true
+            pick(null)
+        }
     }
     val pending = files.any { it.getString("state") !in listOf("ready","failed") }
     LaunchedEffect(pending) {
